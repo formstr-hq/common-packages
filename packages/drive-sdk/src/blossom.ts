@@ -26,20 +26,84 @@ function reason(response: Response): string {
   return response.headers.get("X-Reason") || response.statusText || `HTTP ${response.status}`;
 }
 
+interface XhrUploadInput {
+  server: string;
+  bytes: Uint8Array;
+  sha256: string;
+  authorization?: string;
+  signal?: AbortSignal;
+  onBytes: (completed: number, total: number) => void;
+}
+
+/**
+ * Browser upload path with real progress. `fetch` cannot report request-body
+ * progress, so when a progress callback is present (and no explicit fetch
+ * implementation was injected) use XHR, whose upload events do. Node has no
+ * XMLHttpRequest and keeps the fetch path.
+ */
+function uploadWithXhr(input: XhrUploadInput): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", `${trimServer(input.server)}/upload`);
+    if (input.authorization) xhr.setRequestHeader("Authorization", input.authorization);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-SHA-256", input.sha256);
+
+    if (xhr.upload) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) input.onBytes(event.loaded, event.total);
+      };
+    }
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        input.onBytes(input.bytes.byteLength, input.bytes.byteLength);
+        resolve();
+        return;
+      }
+      reject(
+        new BlossomHttpError(
+          xhr.getResponseHeader("X-Reason") || xhr.statusText || `Blossom upload failed (${xhr.status})`,
+          xhr.status,
+        ),
+      );
+    };
+    xhr.onerror = () => reject(new Error(`Network error uploading to ${input.server}`));
+    xhr.onabort = () => reject(new DOMException("Upload aborted", "AbortError"));
+
+    if (input.signal) {
+      if (input.signal.aborted) {
+        xhr.abort();
+        return;
+      }
+      input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    }
+
+    xhr.send(input.bytes as unknown as XMLHttpRequestBodyInit);
+  });
+}
+
 export function createFetchBlossomTransport(
-  fetchImplementation: typeof fetch = fetch,
+  fetchImplementation?: typeof fetch,
   options: FetchTransportOptions = {},
 ): BlossomTransport {
+  const fetchImpl = fetchImplementation ?? fetch;
+  const useXhr = fetchImplementation === undefined && typeof XMLHttpRequest !== "undefined";
   const canAcceptTimeoutMs = options.canAcceptTimeoutMs ?? 15_000;
   return {
     async upload({ server, bytes, authorization, signal, onBytes }) {
       throwIfAborted(signal);
-      const response = await fetchImplementation(`${trimServer(server)}/upload`, {
+      const sha256 = await sha256Hex(bytes);
+      if (useXhr && onBytes) {
+        await uploadWithXhr({ server, bytes, sha256, authorization, signal, onBytes });
+        return;
+      }
+      const response = await fetchImpl(`${trimServer(server)}/upload`, {
         method: "PUT",
         headers: {
           ...(authorization ? { Authorization: authorization } : {}),
           "Content-Type": "application/octet-stream",
-          "X-SHA-256": await sha256Hex(bytes),
+          "X-SHA-256": sha256,
         },
         body: bytes as unknown as BodyInit,
         signal,
@@ -56,7 +120,7 @@ export function createFetchBlossomTransport(
       const onAbort = () => controller.abort();
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        response = await fetchImplementation(`${trimServer(server)}/upload`, {
+        response = await fetchImpl(`${trimServer(server)}/upload`, {
           method: "HEAD",
           headers: {
             ...(authorization ? { Authorization: authorization } : {}),
@@ -80,7 +144,7 @@ export function createFetchBlossomTransport(
 
     async download({ server, hash, expectedSize, authorization, signal, onBytes }) {
       throwIfAborted(signal);
-      const response = await fetchImplementation(`${trimServer(server)}/${hash}`, {
+      const response = await fetchImpl(`${trimServer(server)}/${hash}`, {
         ...(authorization ? { headers: { Authorization: authorization } } : {}),
         signal,
       });
@@ -117,7 +181,7 @@ export function createFetchBlossomTransport(
 
     async downloadStream({ server, hash, authorization, signal }) {
       throwIfAborted(signal);
-      const response = await fetchImplementation(`${trimServer(server)}/${hash}`, {
+      const response = await fetchImpl(`${trimServer(server)}/${hash}`, {
         ...(authorization ? { headers: { Authorization: authorization } } : {}),
         signal,
       });
@@ -128,7 +192,7 @@ export function createFetchBlossomTransport(
 
     async downloadRange({ server, hash, start, end, authorization, signal }) {
       throwIfAborted(signal);
-      const response = await fetchImplementation(`${trimServer(server)}/${hash}`, {
+      const response = await fetchImpl(`${trimServer(server)}/${hash}`, {
         headers: { ...(authorization ? { Authorization: authorization } : {}), Range: `bytes=${start}-${end}` },
         signal,
       });
@@ -139,7 +203,7 @@ export function createFetchBlossomTransport(
 
     async exists({ server, hash, authorization, signal }) {
       throwIfAborted(signal);
-      const response = await fetchImplementation(`${trimServer(server)}/${hash}`, {
+      const response = await fetchImpl(`${trimServer(server)}/${hash}`, {
         method: "HEAD",
         ...(authorization ? { headers: { Authorization: authorization } } : {}),
         signal,
@@ -152,7 +216,7 @@ export function createFetchBlossomTransport(
 
     async delete({ server, hash, authorization, signal }) {
       throwIfAborted(signal);
-      const response = await fetchImplementation(`${trimServer(server)}/${hash}`, {
+      const response = await fetchImpl(`${trimServer(server)}/${hash}`, {
         method: "DELETE",
         headers: { Authorization: authorization },
         signal,

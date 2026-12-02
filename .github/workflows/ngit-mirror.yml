@@ -1,0 +1,120 @@
+name: ngit mirror
+
+# Mirrors public ngit repositories listed in mirrors.json to GitHub so the
+# Docker publish workflows can run. GitHub is a disposable build mirror; ngit
+# remains canonical.
+#
+# Required repository secrets: NGIT_MIRROR_APP_ID and
+# NGIT_MIRROR_APP_PRIVATE_KEY. The GitHub App must be installed on every
+# target repo with Contents: write and Workflows: write. Do not use
+# GITHUB_TOKEN for the mirror push: those pushes do not trigger other
+# workflows.
+#
+# Scheduled runs are best-effort and can be delayed. Use workflow_dispatch
+# (optionally with a repo name) when a fresh mirror is needed before a build.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repository name from mirrors.json (empty = all)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ngit-mirror-${{ inputs.repo || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build matrix from mirrors.json
+        id: list
+        env:
+          INPUT_REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs = require("fs");
+          const all = JSON.parse(fs.readFileSync("mirrors.json", "utf8"));
+          const only = (process.env.INPUT_REPO || "").trim();
+          const list = only ? all.filter((repo) => repo.name === only) : all;
+          if (!list.length) {
+            throw new Error(`no repository matches ${JSON.stringify(only)}`);
+          }
+          console.log("matrix=" + JSON.stringify({ include: list }));
+          NODE
+
+  mirror:
+    name: mirror ${{ matrix.name }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Require mirror app credentials
+        env:
+          APP_ID: ${{ secrets.NGIT_MIRROR_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.NGIT_MIRROR_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing NGIT_MIRROR_APP_ID"
+          [ -n "$APP_PRIVATE_KEY" ] || missing="$missing NGIT_MIRROR_APP_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - uses: danconwaydev/setup-ngit@v3
+
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/ngit-mirror
+          key: ngit-mirror-${{ matrix.name }}
+
+      # The nostr remote helper needs a working tree (bare clones are not
+      # supported), so keep a normal repo and mirror the remote-tracking refs.
+      - name: Sync from ngit
+        env:
+          NGIT_URL: ${{ matrix.ngit }}
+        run: |
+          set -euo pipefail
+          if [ ! -d /tmp/ngit-mirror/.git ]; then
+            rm -rf /tmp/ngit-mirror
+            git clone "$NGIT_URL" /tmp/ngit-mirror
+          fi
+          git -C /tmp/ngit-mirror remote set-url origin "$NGIT_URL"
+          git -C /tmp/ngit-mirror fetch --prune --prune-tags origin \
+            '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' 
+
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ secrets.NGIT_MIRROR_APP_ID }}
+          private-key: ${{ secrets.NGIT_MIRROR_APP_PRIVATE_KEY }}
+          repositories: ${{ matrix.repo_name }}
+
+      # Force-updates branches/tags and prunes refs deleted on ngit. The App
+      # token (not GITHUB_TOKEN) is what makes the mirrored push trigger the
+      # Phase 01 build workflows.
+      - name: Push mirror
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          GITHUB_REPO: ${{ matrix.github }}
+        run: |
+          set -euo pipefail
+          git -C /tmp/ngit-mirror push --prune \
+            "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPO}.git" \
+            '+refs/remotes/origin/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 

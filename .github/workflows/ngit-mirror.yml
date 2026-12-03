@@ -1,8 +1,15 @@
-name: ngit mirror
+name: Service ngit mirror
 
-# Mirrors public ngit repositories listed in mirrors.json to GitHub so the
-# Docker publish workflows can run. GitHub is a disposable build mirror; ngit
-# remains canonical.
+# Mirrors the public SERVICE repositories listed in mirrors.json (currently
+# nail) to their GitHub repos so the Docker publish workflows can run.
+#
+# This is not the mirror for this repository: common-packages itself is
+# mirrored from ngit to GitHub by mirror-from-ngit.yml. Two workflows exist
+# because this repo uses GITHUB_TOKEN for its own fast-forward, while service
+# repos need a GitHub App token that can write to those repos and trigger their
+# build workflows.
+#
+# GitHub is a disposable build mirror; ngit remains canonical.
 #
 # Required repository secrets: NGIT_MIRROR_APP_ID and
 # NGIT_MIRROR_APP_PRIVATE_KEY. The GitHub App must be installed on every
@@ -31,6 +38,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: check mirror credentials
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          APP_ID: ${{ secrets.NGIT_MIRROR_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.NGIT_MIRROR_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::NGIT_MIRROR_APP_ID / NGIT_MIRROR_APP_PRIVATE_KEY are not set; skipping service mirror"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
   prepare:
     runs-on: ubuntu-latest
     outputs:
@@ -57,26 +83,13 @@ jobs:
 
   mirror:
     name: mirror ${{ matrix.name }}
-    needs: prepare
+    needs: [prepare, check]
+    if: needs.check.outputs.configured == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
-      - name: Require mirror app credentials
-        env:
-          APP_ID: ${{ secrets.NGIT_MIRROR_APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.NGIT_MIRROR_APP_PRIVATE_KEY }}
-        run: |
-          set -euo pipefail
-          missing=""
-          [ -n "$APP_ID" ] || missing="$missing NGIT_MIRROR_APP_ID"
-          [ -n "$APP_PRIVATE_KEY" ] || missing="$missing NGIT_MIRROR_APP_PRIVATE_KEY"
-          if [ -n "$missing" ]; then
-            echo "::error::Missing repository secrets:$missing"
-            exit 1
-          fi
-
       - uses: danconwaydev/setup-ngit@v3
 
       - uses: actions/cache@v4

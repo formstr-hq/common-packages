@@ -93,6 +93,22 @@ describe('SuiteDesk', () => {
     expect(visited).toBe('forms');
   });
 
+  it('opens other apps in a new tab and keeps the current app in place', () => {
+    const ref = createRef<SuiteDeskHandle>();
+    render(<SuiteDesk ref={ref} currentAppId="forms" />);
+    openDesk(ref.current, 'forms');
+
+    const current = screen.getByRole('link', { name: 'Forms' });
+    expect(current.getAttribute('target')).toBeNull();
+
+    const others = screen.getAllByRole('link').filter((link) => link !== current);
+    expect(others.length).toBeGreaterThan(0);
+    for (const link of others) {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+  });
+
   it('accepts a custom title', () => {
     const ref = createRef<SuiteDeskHandle>();
     render(<SuiteDesk ref={ref} title="Formstr" />);

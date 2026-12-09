@@ -177,7 +177,7 @@ describe("pages tools", () => {
     const res = await tools
       .get("get_page_roster")!
       .handler({ address: "33457:pk:abc", viewKey: "vk" });
-    expect(pages.fetchRoster).toHaveBeenCalledWith("pk", "abc", "vk");
+    expect(pages.fetchRoster).toHaveBeenCalledWith("pk", "abc", "vk", 33457);
     expect(res.data.mode).toBe("restricted");
     expect(res.data.members).toEqual([{ pubkey: "ed", role: "editor" }]);
   });

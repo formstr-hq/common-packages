@@ -7,7 +7,8 @@ import { decryptWithViewKey, pubkeyFromHex } from "./viewKey";
  * Multi-writer encrypted documents — the v2 Pages sharing protocol
  * (`nostr-docs/NIP-multi-writer-documents.md`).
  *
- * A document is a set of per-author replaceable content events (kind 33457),
+ * A document is a set of per-author replaceable content events (kind 33458,
+ * or 33457 for legacy Markdown documents),
  * all encrypted with one shared `viewKey`; the newest across the authorized
  * authors is the document. The owner publishes a viewKey-encrypted roster
  * (kind 34579) naming the editors. This module is the pure, React-free model:
@@ -51,7 +52,7 @@ export interface DocRoster {
   members: DocMember[];
 }
 
-/** Parsed components of a root address `33457:<owner>:<d>`. */
+/** Parsed components of a root address `<kind>:<owner>:<d>`. */
 export interface RootRef {
   kind: number;
   owner: string;
@@ -73,14 +74,18 @@ export function parseRootAddress(address: string): RootRef | null {
   return { kind, owner: parts[1], d: parts.slice(2).join(":") };
 }
 
-/** Canonical root address for a document owned by `owner` with id `d`. */
-export function rootAddress(owner: string, d: string): string {
-  return `${PAGES_KINDS.document}:${owner}:${d}`;
+/**
+ * Canonical root address for a document owned by `owner` with id `d`. The kind
+ * is part of the address (and so of the roster `d` tag): pass the document's
+ * own kind. The default is the legacy kind for callers that predate 33458.
+ */
+export function rootAddress(owner: string, d: string, kind: number = PAGES_KINDS.document): string {
+  return `${kind}:${owner}:${d}`;
 }
 
 /** `d` tag value for the owner's roster event: the document's root address. */
-export function rosterDTag(owner: string, d: string): string {
-  return rootAddress(owner, d);
+export function rosterDTag(owner: string, d: string, kind: number = PAGES_KINDS.document): string {
+  return rootAddress(owner, d, kind);
 }
 
 /**

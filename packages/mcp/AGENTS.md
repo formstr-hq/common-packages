@@ -223,18 +223,18 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 | Tool | Required args | Notes |
 | --- | --- | --- |
 | `list_pages` | — | |
-| `get_page` | `pubkey`, `docId` | Pass `viewKey` if encrypted. |
+| `get_page` | `pubkey`, `docId` | Pass `viewKey` if encrypted. Content is Markdown; `kind` is 33458 (rich) or 33457 (legacy). |
 | `list_shared_pages` | — | Docs shared with the user (carries `viewKey`). |
 | `get_page_tags` | `address` | Private labels. |
 | `get_page_roster` | `address`, `viewKey` | v2 access list: write mode (`restricted`/`open`) + members. |
 | `list_page_comments` | `address`, `viewKey` | Inline comments/suggestions (kind 1494). |
-| `create_page` | `title`, `content` | Markdown, encrypted. Always on. |
+| `create_page` | `title`, `content` | Markdown in; stored encrypted as a rich document (kind 33458). Always on. |
 | `save_private_note` | `title`, `content` | Quick encrypted note. Always on. |
 | `set_page_tags` | `address`, `tags` | Always on. |
 | `open_page_collab` | `address`, `viewKey` | Open a **live** (realtime Yjs) session; returns `sessionId`, current text, peers. |
 | `get_page_collab` | `sessionId` | Live-merged text + present peers of an open session. |
 | `close_page_collab` | `sessionId` | End the session. |
-| `update_page` ⚠ | `docId`, `content` | Replaces content. Gated. |
+| `update_page` ⚠ | `docId`, `content` | Replaces content. Headers/footers and imported Word content are kept; a personal legacy page is upgraded to rich. Gated. |
 | `delete_page` ⚠ | `address` | NIP-09. Gated. |
 | `share_page` ⚠ | `address`, `content` | Legacy edit-key link; `canEdit` for edit links. Gated. |
 | `share_page_collab` ⚠ | `address`, `content` | **v2** multi-writer share; `mode` `restricted`/`open`, `members`. Gated. |
@@ -242,7 +242,8 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 | `add_page_comment` ⚠ | `address`, `eventId`, `viewKey`, `content` | Gated. |
 
 > **Realtime collaboration (v2).** Pages released multi-writer documents with live
-> co-editing. A shared doc is identified by a **root address** (`33457:<owner>:<d>`) and a
+> co-editing. A shared doc is identified by a **root address** (`<kind>:<owner>:<d>`, kind
+> 33458 for rich docs or 33457 for legacy Markdown ones) and a
 > `viewKey`; the owner publishes a **roster** (`get_page_roster`) listing editors, and every
 > writer signs their own version. The workflow is: `list_shared_pages` (or the user hands you
 > a share link) → `open_page_collab` → `edit_page_collab` (append/replace Markdown — the
@@ -251,9 +252,9 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 > invited editors only) and returns the share link.
 >
 > `edit_page_collab` needs `confirm: true`. Prefer `mode: "append"` to add a section; use
-> `"replace"` only to rewrite the whole document. `save: false` skips the durable Markdown
-> snapshot (live-only). Yjs is **ephemeral** — the Markdown snapshot (`save`) is what survives
-> the session, so leave it on unless you are certain a human will save.
+> `"replace"` only to rewrite the whole document. `save: false` skips the durable snapshot
+> (live-only). Yjs is **ephemeral** — the snapshot (`save`, written in the document's own
+> format) is what survives the session, so leave it on unless you are certain a human will save.
 >
 > **Protocol.** The wire format is the draft *Multi-Writer Encrypted Documents* spec —
 > `NIP-multi-writer-documents.md` (raw:

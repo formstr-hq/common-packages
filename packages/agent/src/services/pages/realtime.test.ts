@@ -33,10 +33,14 @@ import {
   createCollabProvider,
   getOrCreateSessionKeys,
   openCollabSession,
+  publishCollabSnapshot,
+  readCollabDocument,
   readCollabMarkdown,
+  replaceCollabDocument,
   recordAttestation,
   resolveAttested,
 } from "./realtime";
+import { decryptWithViewKey } from "./viewKey";
 
 const VK = "33".repeat(32);
 const SEC = "22".repeat(32);
@@ -133,6 +137,50 @@ describe("collab session — document I/O", () => {
 
     appendCollabDocument(session, "## More\n\n- a\n- b");
     expect(readCollabMarkdown(session)).toBe("# Hello\n\nworld\n\n## More\n\n- a\n- b");
+  });
+
+  it("seeds a rich doc with its marks and snapshots it as a kind-33458 envelope", async () => {
+    const header = {
+      type: "pageHeader",
+      attrs: { section: 0, variant: "default" },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "ACME" }] }],
+    };
+    const seedDoc = {
+      type: "doc",
+      content: [
+        header,
+        { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Plan" }] },
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "ship " },
+            { type: "text", text: "now", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    };
+    const session = await openCollabSession({
+      address: `33458:${PUB}:rich`,
+      viewKey: VK,
+      seedDoc,
+      graceMs: 0,
+      relays: ["wss://test"],
+    });
+    expect(readCollabDocument(session)).toEqual(seedDoc);
+    expect(readCollabMarkdown(session)).toBe("# Plan\n\nship **now**");
+
+    // A Markdown rewrite keeps the header band, which Markdown can't express.
+    replaceCollabDocument(session, "# Plan\n\nshipped");
+    expect(readCollabDocument(session).content?.[0]).toEqual(header);
+
+    const snapshot = await publishCollabSnapshot(session);
+    expect(snapshot.kind).toBe(33458);
+    const plaintext = await decryptWithViewKey(VK, snapshot.content);
+    expect(JSON.parse(plaintext)).toMatchObject({
+      format: "prosemirror-json",
+      version: 1,
+      doc: { type: "doc", content: [header, { type: "heading" }, { type: "paragraph" }] },
+    });
   });
 
   it("reuses an open session for the same address", async () => {

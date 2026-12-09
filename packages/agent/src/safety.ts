@@ -39,6 +39,14 @@ export const GATED_TOOLS = [
   "invite_kanban_member",
   "accept_kanban_invitation",
   "dismiss_kanban_invitation",
+  "update_sheet_cells",
+  "write_sheet_rows",
+  "append_sheet_rows",
+  "add_sheet_tab",
+  "share_sheet",
+  "revoke_sheet_access",
+  "get_sheet_link",
+  "delete_sheet",
 ] as const;
 
 export type GatedTool = (typeof GATED_TOOLS)[number];

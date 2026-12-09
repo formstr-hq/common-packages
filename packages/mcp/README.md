@@ -1,7 +1,7 @@
 # @formstr/mcp
 
 A standalone [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server that
-exposes the **Formstr** super-app (forms, calendar, pages, drive, polls, kanban boards, Mailstr
+exposes the **Formstr** super-app (forms, calendar, pages, drive, polls, kanban boards, spreadsheets, Mailstr
 email) to any MCP host — Claude Code/Desktop, Cursor, and others. It builds on `@formstr/agent`
 (the shared service layer + tool registry) and `@formstr/core` (Nostr primitives), and talks to
 Nostr relays directly. Transport: **stdio**. Source is canonical on ngit (Nostr Git) — browse it

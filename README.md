@@ -9,9 +9,10 @@ Shared packages used across Formstr / Nostr ecosystem apps.
 | `@formstr/local-relay` | [![npm](https://img.shields.io/npm/v/@formstr/local-relay)](https://www.npmjs.com/package/@formstr/local-relay) | A local Nostr relay for development and tests. |
 | `@formstr/calendar-sdk` | [![npm](https://img.shields.io/npm/v/@formstr/calendar-sdk)](https://www.npmjs.com/package/@formstr/calendar-sdk) | Headless SDK for the NIP-52 calendar protocol. |
 | `@formstr/kanban-sdk` | [![npm](https://img.shields.io/npm/v/@formstr/kanban-sdk)](https://www.npmjs.com/package/@formstr/kanban-sdk) | Headless SDK for Nostr Kanban boards (public + NIP-100E private). |
+| `@formstr/sheets-sdk` | [![npm](https://img.shields.io/npm/v/@formstr/sheets-sdk)](https://www.npmjs.com/package/@formstr/sheets-sdk) | Headless SDK for Formstr Sheets — encrypted spreadsheets on Nostr + Blossom. |
 | `@formstr/mailstr-sdk` | [![npm](https://img.shields.io/npm/v/@formstr/mailstr-sdk)](https://www.npmjs.com/package/@formstr/mailstr-sdk) | Headless SDK for Mailstr — Nostr-native email (claim, inbox, send). |
 | `@formstr/core` | [![npm](https://img.shields.io/npm/v/@formstr/core)](https://www.npmjs.com/package/@formstr/core) | Nostr primitives: signers, relay/runtime plumbing, crypto, Blossom, linking. |
-| `@formstr/agent` | [![npm](https://img.shields.io/npm/v/@formstr/agent)](https://www.npmjs.com/package/@formstr/agent) | The modules' service layer plus the shared 83-tool registry (DOM-free). |
+| `@formstr/agent` | [![npm](https://img.shields.io/npm/v/@formstr/agent)](https://www.npmjs.com/package/@formstr/agent) | The modules' service layer plus the shared 95-tool registry (DOM-free). |
 | `@formstr/mcp` | [![npm](https://img.shields.io/npm/v/@formstr/mcp)](https://www.npmjs.com/package/@formstr/mcp) | Model Context Protocol server exposing the Formstr super-app to MCP hosts. |
 
 ## Layout
@@ -23,6 +24,7 @@ packages/
   local-relay/       @formstr/local-relay
   calendar-sdk/      @formstr/calendar-sdk
   kanban-sdk/        @formstr/kanban-sdk
+  sheets-sdk/        @formstr/sheets-sdk
   mailstr-sdk/       @formstr/mailstr-sdk
   core/              @formstr/core
   agent/             @formstr/agent

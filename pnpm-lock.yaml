@@ -150,6 +150,9 @@ importers:
       '@formstr/mailstr-sdk':
         specifier: workspace:^
         version: link:../mailstr-sdk
+      '@formstr/sheets-sdk':
+        specifier: workspace:^
+        version: link:../sheets-sdk
       '@noble/hashes':
         specifier: ^1.8.0
         version: 1.8.0
@@ -413,6 +416,37 @@ importers:
       zod:
         specifier: ^3.24.0
         version: 3.25.76
+
+  packages/sheets-sdk:
+    dependencies:
+      '@formstr/drive-sdk':
+        specifier: workspace:^
+        version: link:../drive-sdk
+      '@formulajs/formulajs':
+        specifier: 4.6.1
+        version: 4.6.1
+      '@scure/base':
+        specifier: ^2.0.0
+        version: 2.0.0
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.4
+      nostr-tools:
+        specifier: ^2.23.3
+        version: 2.23.5(typescript@5.9.3)
+    devDependencies:
+      '@vitest/coverage-v8':
+        specifier: ^3.2.4
+        version: 3.2.7(vitest@3.2.7(@types/node@25.9.9)(happy-dom@15.11.7))
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(postcss@8.5.15)(tsx@4.23.15)(typescript@5.9.3)
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@25.9.9)(happy-dom@15.11.7)
 
   packages/signer:
     dependencies:
@@ -1033,6 +1067,10 @@ packages:
   '@formstr/local-relay@0.6.4':
     resolution: {integrity: sha512-Mc+nUOEyVMCFjs3tz026LeQvQtbmAUX4gsWV4N+uE7H+u3VWfTXby2mmg8OFTnsPu85GOWzd7t39Oqnj+azr2w==}
 
+  '@formulajs/formulajs@4.6.1':
+    resolution: {integrity: sha512-QkHPCaHljG4SRT5TNOIBx4ClgQYyLlblwthF4tJP5GsWEJ7uD8eu+yN9RyCl3NCQdpWIEdtJb+pnQpuceywrLA==}
+    hasBin: true
+
   '@hono/node-server@2.1.3':
     resolution: {integrity: sha512-TA//nWMqPhbfdfneACk6t5a9eqbS9lABEPyKn0/xZTah3H3U2XaVg85rJFl0/Fyit0I552YDHgXGVSf3GwqbUw==}
     engines: {node: '>=20'}
@@ -1588,6 +1626,10 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
+  bessel@1.0.2:
+    resolution: {integrity: sha512-Al3nHGQGqDYqqinXhQzmwmcRToe/3WyBv4N8aZc5Pef8xw2neZlR9VPi84Sa23JtgWcucu18HxVZrnI0fn2etw==}
+    engines: {node: '>=0.8'}
+
   big-integer@1.6.52:
     resolution: {integrity: sha512-QxD8cf2eVqJOOz63z6JIN9BzvVs/dlySa5HGSBH5xtR8dPteIRQnBxxKqkNTiT6jbDTF6jAfrd4oMcND9RGbQg==}
     engines: {node: '>=0.6'}
@@ -1873,6 +1915,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
+
   finalhandler@2.1.1:
     resolution: {integrity: sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==}
     engines: {node: '>= 18.0.0'}
@@ -2065,6 +2110,9 @@ packages:
 
   jsonfile@6.2.1:
     resolution: {integrity: sha512-zwOTdL3rFQ/lRdBnntKVOX6k5cKJwEc1HdilT71BWEu7J41gXIB2MRp+vxduPSwZJPWBxEzv4yH1wYLJGUHX4Q==}
+
+  jstat@1.9.6:
+    resolution: {integrity: sha512-rPBkJbK2TnA8pzs93QcDDPlKcrtZWuuCo2dVR0TFLOJSxhqfWOVCSp8aV3/oSbn+4uY4yw1URtLpHQedtmXfug==}
 
   kleur@3.0.3:
     resolution: {integrity: sha512-eTIzlVOSUR+JxdDFepEYcBMtZ9Qqdef+rnzWdRZuMbOywu5tO2w2N7rqjoANZ5k9vywhL6Br1VRjUIgTQx4E8w==}
@@ -3289,6 +3337,11 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
+  '@formulajs/formulajs@4.6.1':
+    dependencies:
+      bessel: 1.0.2
+      jstat: 1.9.6
+
   '@hono/node-server@2.1.3(hono@4.13.13)':
     dependencies:
       hono: 4.13.13
@@ -3864,6 +3917,8 @@ snapshots:
 
   baseline-browser-mapping@2.11.8: {}
 
+  bessel@1.0.2: {}
+
   big-integer@1.6.52: {}
 
   body-parser@2.3.0:
@@ -4195,6 +4250,8 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.4
 
+  fflate@0.8.4: {}
+
   finalhandler@2.1.1:
     dependencies:
       debug: 4.4.3
@@ -4387,6 +4444,8 @@ snapshots:
       universalify: 2.0.1
     optionalDependencies:
       graceful-fs: 4.2.11
+
+  jstat@1.9.6: {}
 
   kleur@3.0.3: {}
 

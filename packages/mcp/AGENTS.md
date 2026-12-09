@@ -117,7 +117,7 @@ outward actions (send mail, share) or deletions, always surface the effect to th
 
 ### What is gated
 
-Gated (`confirm: true` required) — 38 of 82 tools:
+Gated (`confirm: true` required) — 46 of 95 tools:
 `update_form`, `share_form`, `delete_form`, `submit_form_response`,
 `delete_calendar_event`, `update_calendar_event`, `attach_form_to_event`, `update_calendar`,
 `delete_calendar`, `add_event_to_calendar`, `remove_event_from_calendar`, `approve_booking`,
@@ -126,9 +126,11 @@ Gated (`confirm: true` required) — 38 of 82 tools:
 `delete_poll`, `clear_my_vote`, `submit_poll_response`, `delete_file`, `rename_file`, `move_file`,
 `send_mail`, `claim_mailbox`, `publish_mail_setup`, `claim_kanban_card`, `update_kanban_card`,
 `move_kanban_card`, `delete_kanban_card`, `delete_kanban_board`, `add_kanban_comment`,
-`invite_kanban_member`, `accept_kanban_invitation`, `dismiss_kanban_invitation`.
+`invite_kanban_member`, `accept_kanban_invitation`, `dismiss_kanban_invitation`,
+`update_sheet_cells`, `write_sheet_rows`, `append_sheet_rows`, `add_sheet_tab`, `share_sheet`,
+`revoke_sheet_access`, `get_sheet_link`, `delete_sheet`.
 
-The other 44 are always on. **"Always on" still means it publishes to the user's identity** —
+The other 49 are always on. **"Always on" still means it publishes to the user's identity** —
 `create_*`, `save_private_note`, `import_form_from_naddr`, and `submit_*` are real writes even
 though they don't need `confirm`.
 
@@ -151,6 +153,8 @@ though they don't need `confirm`.
 | Kanban board | `coordinate` = `kind:pubkey:d` (`30301` public / `32301` private) | `30301:<pk>:<d>` | `list_kanban_boards`, `create_kanban_board` |
 | Kanban card | its `id` (d-tag) + the board `coordinate` | `<d>` / `30301:<pk>:<d>` | `list_kanban_cards`, `create_kanban_card` |
 | Mail message | `mailId` (the wrap id) | `ef56…` | `list_mail` |
+| Spreadsheet | `coordinate` = `33460:pubkey:d`, or a `sheets.formstr.app/s/…#nkeys=…` link | `33460:<pk>:<d>` | `list_sheets`, `create_sheet` |
+| Cell / range | A1 notation on a tab | `B7`, `A1:D20`, `B:B` | `get_sheet` (used range) |
 
 **Private/encrypted things need a view key.** Forms, pages, and private calendar events can be
 encrypted; pass `viewKey` (an `nsec`) where a tool offers it or you will get ciphertext or an
@@ -368,6 +372,41 @@ replaceable event addressed by `coordinate` = `kind:pubkey:d` — public (`30301
 - **Private boards** are read through a board list that carries the view key; the list/card
   tools resolve it for you. Key material is never returned — never echo it if you ever see it.
 
+### Sheets (12)
+
+Spreadsheets from [Formstr Sheets](https://sheets.formstr.app). Every sheet is end-to-end encrypted
+with its own keys: cells live in encrypted chunks on the user's Blossom servers, and the sheet
+event on the relays only points at them. A sheet is addressed by `coordinate` = `33460:<pk>:<d>`.
+
+| Tool | Required args | Notes |
+| --- | --- | --- |
+| `list_sheets` | — | Sheets the user owns or was given, newest first, with `role`. **Start here.** |
+| `get_sheet` | `sheet` | Tabs and the used range of each. Read before `read_sheet` on a new sheet. |
+| `read_sheet` | `sheet` | Shown values as a table, plus raw values and formulas in the data. Optional `tab`, `range` (A1). At most 2000 cells per call. |
+| `create_sheet` | `title` | Always on. Optional `tabs: [{ name, rows }]`. |
+| `update_sheet_cells` ⚠ | `sheet`, `cells` | `{ "B2": 42, "C2": "=B2*2", "D2": null }`. Gated. |
+| `write_sheet_rows` ⚠ | `sheet`, `rows` | Block of rows at `start` (default A1), overwriting. Gated. |
+| `append_sheet_rows` ⚠ | `sheet`, `rows` | Below the last used row. Gated. |
+| `add_sheet_tab` ⚠ | `sheet`, `name` | Optional `rows`. Gated. |
+| `share_sheet` ⚠ | `sheet`, `pubkey`, `role` | `viewer` or `editor`; npub or hex. Owner only. Gated. |
+| `revoke_sheet_access` ⚠ | `sheet`, `pubkey` | Future access only — they may have kept a copy. Gated. |
+| `get_sheet_link` ⚠ | `sheet`, `mode` | `view`/`edit` link carrying the keys. **Cannot be revoked.** Gated. |
+| `delete_sheet` ⚠ | `sheet` | Owner only. Gated. |
+
+**Rules that matter.**
+
+- **Values:** numbers stay numbers (`"1,200"` is stored as 1200), strings starting with `=` are
+  formulas, `null` clears a cell. Every write recalculates every formula in the sheet and saves a
+  new version, so read back with `read_sheet` to see results.
+- **Writes replace the sheet.** If the user is editing the same sheet in the app at that moment,
+  the later save wins. For a shared sheet in active use, tell the user before writing.
+- **Storage:** creating or saving needs a Blossom server on the user's profile (kind 10063). Without
+  one you get "This sheet needs a storage server to save" — tell the user to add one in
+  sheets.formstr.app → Storage servers.
+- **Size:** sheets over about 1M cells are refused for reading here; the app opens them in its
+  large-sheet mode.
+- **Links are keys.** Only make a link when the user asks, and never paste one anywhere public.
+
 ---
 
 ## Recipes
@@ -448,6 +487,17 @@ create_kanban_card { board: board, title: "Write the announcement",
                      status: "To Do", labels: ["docs"] }
 # assign it to a person (hex pubkey) or to an agent:
 create_kanban_card { board: board, title: "Review copy", assignees: ["<hex pubkey>"] }
+```
+
+### "Track my expenses in a sheet"
+
+```
+create_sheet { title: "Expenses", tabs: [{ name: "2026",
+  rows: [["Date", "What", "Amount"], ["2026-12-01", "Hosting", 20]] }] }
+→ sheet = <coordinate>
+append_sheet_rows { sheet, rows: [["2026-12-09", "Domain", 12]], confirm: true }
+update_sheet_cells { sheet, cells: { "E1": "Total", "F1": "=SUM(C:C)" }, confirm: true }
+read_sheet { sheet, range: "E1:F1" }    # → Total | 32
 ```
 
 ### "What's assigned to me / pick up my work"

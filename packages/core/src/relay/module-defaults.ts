@@ -65,6 +65,15 @@ export const MODULE_DEFAULT_RELAYS = {
     "wss://relay.nostr.band",
     "wss://nos.lol",
   ],
+  // MUST stay a superset of @formstr/sheets-sdk's DEFAULT_RELAYS (the relays
+  // sheets.formstr.app reads), or sheets written here do not show up in the app.
+  sheets: [
+    "wss://relay.formstr.app",
+    "wss://relay.damus.io",
+    "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://relay.nostr.band",
+  ],
   // Mail reads kind-1059 gift wraps p-tagged to the user. These default inbox
   // relays mirror @formstr/mailstr-sdk's DEFAULT_INBOX_RELAYS (the bootstrap
   // fallbacks the reference reader observes) so mail sent by the standalone

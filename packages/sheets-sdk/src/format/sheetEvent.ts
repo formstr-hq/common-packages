@@ -25,11 +25,14 @@ import {
   type UploadedBlob,
 } from "./blossom";
 import { chunkEntry, MIN_CHUNK_BYTES, planTab, type ChunkMemory, type PlannedChunk } from "./chunks";
+import { ArrayAxis, RunAxis, formulaToIds } from "./idRefs";
+import { padCols, padRuns } from "./ids";
 import {
   FRAME_TYPE_TAB_INDEX,
   NoStorageServerError,
   ROOT_MAX_BYTES,
   ROOT_VERSION,
+  ROOT_VERSION_COLLAB,
   assertOpenable,
   buildBlossomRoot,
   isSheetRootV2,
@@ -130,7 +133,7 @@ async function buildBlossomRootFor(doc: WorkbookDocument, context: BlossomContex
     chunks.map((chunk) => {
       const held = chunk.reuse as ChunkMemory;
       // Position can move even when the content (and so the blob) did not.
-      return { ...held, id: chunk.id, rowStart: chunk.rowStart, rowCount: chunk.rowCount };
+      return { ...held, id: chunk.id, rowStart: chunk.rowStart, rowCount: chunk.rowCount, ...(chunk.runs ? { runs: chunk.runs } : {}) };
     }),
   );
   doc.sheets.forEach((sheet, index) => known?.set(sheet.id, memory[index]));
@@ -149,7 +152,15 @@ async function finishBlossomRoot(
 ): Promise<SheetRootV2> {
   const holders = sanitizeServers(memory.flat().flatMap((chunk) => chunk.servers));
   const lists: (ChunkEntry[] | { index: BlobRef })[] = memory.map((tab) =>
-    tab.map(({ id, ref, rowStart, rowCount, cells }) => (cells === undefined ? { id, ref, rowStart, rowCount } : { id, ref, rowStart, rowCount, cells })),
+    tab.map(({ id, ref, rowStart, rowCount, cells, runs }) => ({
+      id,
+      ref,
+      rowStart,
+      rowCount,
+      ...(cells === undefined ? {} : { cells }),
+      // Row ids per chunk: a merge reads row order from the root without downloading (collaborative sheets).
+      ...(runs ? { runs } : {}),
+    })),
   );
   const placeholder = { index: { x: "0".repeat(64), k: "0".repeat(64), n: 0, p: 0, c: 0, h: "0".repeat(64) } };
   const moved: number[] = [];
@@ -194,6 +205,39 @@ export async function buildSheetEvent(params: {
 }): Promise<{ event: Event; root: SheetRootV2 }> {
   const root = await buildBlossomRootFor(params.document, params.blossom, params.editKey);
   return { event: sheetEventFromRoot(params, root), root };
+}
+
+/**
+ * Uploads a collaborative sheet's chunks and returns its root, unsigned (collab/versions.ts signs and encrypts it as
+ * the writer's version). Formulas are stored naming rows and columns by id, as v3 roots do.
+ */
+export async function buildCollabRoot(document: WorkbookDocument, blossom: BlossomContext | undefined, uploadKey: string): Promise<SheetRootV2> {
+  const root = await buildBlossomRootFor(withFormulasById(document), blossom, uploadKey);
+  root.refs = "id";
+  root.v = ROOT_VERSION_COLLAB;
+  return root;
+}
+
+/** A copy of the document whose formulas name rows and columns by id, as v3 roots store them (app: crypto.ts). */
+export function withFormulasById(doc: WorkbookDocument): WorkbookDocument {
+  const tabs = doc.sheets.map((sheet) => ({
+    id: sheet.id,
+    name: sheet.name,
+    rows: new RunAxis(padRuns(sheet.rowIds ?? [], sheet.rowCount)),
+    cols: new ArrayAxis(padCols(sheet.colIds, sheet.colCount)),
+  }));
+  return {
+    ...doc,
+    sheets: doc.sheets.map((sheet) => {
+      let cells = sheet.cells;
+      for (const [key, cell] of Object.entries(sheet.cells)) {
+        if (!cell.formula) continue;
+        if (cells === sheet.cells) cells = { ...sheet.cells };
+        cells[key] = { ...cell, formula: formulaToIds(cell.formula.replace(/^=/, ""), { tabs, current: sheet.id }) };
+      }
+      return { ...sheet, cells, rowIds: padRuns(sheet.rowIds ?? [], sheet.rowCount), colIds: padCols(sheet.colIds, sheet.colCount) };
+    }),
+  };
 }
 
 /** Encrypts a finished root with the view key and signs it with the sheet's edit key. */

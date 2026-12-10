@@ -1,3 +1,4 @@
+// Copied from the Formstr Sheets app (src/lib/workbook/types.ts); keep the two the same.
 export const WORKBOOK_SCHEMA = "formstr.sheets.workbook";
 export const WORKBOOK_VERSION = 1;
 
@@ -39,6 +40,11 @@ export interface WorkbookLink {
 }
 
 export interface WorkbookCell {
+  /**
+   * When the cell was last edited (a collaboration stamp, docs/collaboration.md). A cell with nothing but `t` is a
+   * tombstone: it was cleared, and the clear must win over older copies of the cell when versions merge.
+   */
+  t?: string;
   value?: CellPrimitive;
   formula?: string;
   display?: string;
@@ -130,9 +136,23 @@ export interface WorkbookSheet {
   zoom?: number;
   /** A filter by the values or colours of one column (see v2/bigFilter). Kept by the big-sheet grid. */
   filter?: { col: number; hidden: number[]; summary: string; [more: string]: unknown };
+  /** Collaboration: when the tab's name, colour, hidden flag and position last changed. */
+  st?: Record<string, string>;
+  /** Collaboration: where inserted rows and columns go and which were deleted (collab/order.ts). */
+  seq?: TabSeq;
+  /** Collaboration: when each part of the layout last changed (per key; per row/column for sizes and hiding). */
+  lt?: Record<string, string>;
+}
+
+/** The order state of a tab's rows and columns: origins of inserted runs and the ids deleted so far. */
+export interface TabSeq {
+  rows?: { o: Record<string, [string, string]>; d: [tag: string, start: number, length: number][] };
+  cols?: { o: Record<string, [string, string]>; d: string[] };
 }
 
 export interface WorkbookDocument {
+  /** Collaboration state that is not part of any tab (see SheetRootV2.stamps / seen). */
+  collab?: { stamps?: { title?: string; deletedTabs?: Record<string, string> }; seen?: Record<string, string> };
   schema: typeof WORKBOOK_SCHEMA;
   version: number;
   title: string;

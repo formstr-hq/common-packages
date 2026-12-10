@@ -11,7 +11,12 @@ export type { NostrRuntime, SheetsCtx, SheetsSigner, SubscriptionHandle } from "
 export { SimplePoolRuntime } from "./runtime/pool";
 
 export { APP_URL, CLIENT_TAG, DEFAULT_RELAYS, SHARE_HASH_PREFIX, SHEET_KINDS } from "./constants";
-export type { Collaborator, LibraryEntry, SheetGrantPayload, SheetMetaPayload, SheetRole } from "./types";
+export type { CollabKeys, Collaborator, LibraryEntry, SheetGrantPayload, SheetMetaPayload, SheetRole } from "./types";
+export { AccessRemovedError, canWrite, isCollab } from "./services/collab";
+
+// Collaboration (multi-writer sheets): merging documents and versions, for hosts that work with them directly.
+export { mergeDocuments } from "./collab/docMerge";
+export { KIND_ROSTER, KIND_INVITE, readVersion, latestAccepted, currentRoster, type Roster, type Version, type Invitation } from "./collab/versions";
 
 export {
   cellFromInput,
@@ -40,7 +45,7 @@ export type {
 } from "./format/workbook";
 
 // Lower level: the services the facade is built from, for hosts that manage their own entries.
-export { coordinateFor, entryFromShareLink, listEntries, parseCoordinate, saveEntry, shareLink, uploadServers } from "./services";
+export { coordinateFor, entryFromShareLink, listEntries, parseCoordinate, saveEntry, setLinkEditing, shareLink, uploadServers } from "./services";
 export { createSheet, deleteSheet, openSheet, saveSheet } from "./services";
 export type { OpenOptions, OpenedSheet } from "./services";
 

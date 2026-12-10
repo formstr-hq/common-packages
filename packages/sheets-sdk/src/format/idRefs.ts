@@ -1,3 +1,4 @@
+// Copied from the Formstr Sheets app (src/lib/v2/idRefs.ts); keep the two the same.
 // Formula references by identity (spec 4.1).
 //
 // A formula typed as `=SUM(B2:B4)+Sheet2!C1` names positions, and positions move when rows or columns are

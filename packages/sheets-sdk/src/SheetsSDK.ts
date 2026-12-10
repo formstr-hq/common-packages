@@ -17,7 +17,7 @@ import {
 import type { CellPrimitive, WorkbookDocument } from "./format/workbook";
 import { listEntries, parseCoordinate } from "./services/library";
 import { createSheet, deleteSheet, openSheet, saveSheet, type OpenOptions, type OpenedSheet } from "./services/sheets";
-import { entryFromShareLink, revokeAccess, shareLink, shareSheet } from "./services/sharing";
+import { entryFromShareLink, revokeAccess, setLinkEditing, shareLink, shareSheet } from "./services/sharing";
 import type { LibraryEntry } from "./types";
 
 export interface SheetsSDKOptions {
@@ -72,6 +72,7 @@ export class SheetsSDK {
       servers: options.servers,
       fetch: options.fetch ?? ((...args) => fetch(...args)),
       reuse: new Map(),
+      writers: new Map(),
     };
   }
 
@@ -201,7 +202,15 @@ export class SheetsSDK {
   }
 
   async link(ref: SheetRef, mode: "view" | "edit", origin?: string): Promise<string> {
-    return shareLink(await this.resolve(ref), mode, { origin, relays: this.ctx.relays });
+    let entry = await this.resolve(ref);
+    // On a collaborative sheet an edit link works once the owner lets links write; asking for one turns that on.
+    if (mode === "edit" && entry.collab && !(entry.collab.mode === "link" && entry.collab.linkWriteKey)) entry = await setLinkEditing(this.ctx, entry, true);
+    return shareLink(entry, mode, { origin, relays: this.ctx.relays });
+  }
+
+  /** Lets anyone with an edit link write to a collaborative sheet (a new edit link; earlier ones stop working), or stops it. */
+  async setLinkEditing(ref: SheetRef, on: boolean): Promise<LibraryEntry> {
+    return setLinkEditing(this.ctx, await this.resolve(ref), on);
   }
 }
 

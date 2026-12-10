@@ -13,6 +13,9 @@ export const SHEET_KINDS = {
   appData: 30078,
 } as const;
 
+/** The sheet event kind (collab/versions.ts names it this way). */
+export const KIND_SHEET = SHEET_KINDS.sheet;
+
 export const UPLOAD_PREFS_D = "formstr-sheets:upload-prefs";
 export const CLIENT_TAG = "formstr-sheets";
 export const APP_URL = "https://sheets.formstr.app";

@@ -209,7 +209,8 @@ function buildSheetsTools(): ToolDef[] {
     {
       description:
         "Give someone access to a sheet you own: `viewer` can read it, `editor` can also change it. They find it " +
-        "in their own library. Requires confirm:true.",
+        "in their own library. Editors write alongside you: everyone's edits are kept and merged cell by cell. " +
+        "Requires confirm:true.",
       inputSchema: { sheet: sheetRef, pubkey: z.string().describe("npub or hex pubkey"), role: z.enum(["viewer", "editor"]), confirm: z.boolean().optional() },
     },
     async (args: { sheet: string; pubkey: string; role: "viewer" | "editor"; confirm?: boolean }) => {
@@ -226,8 +227,9 @@ function buildSheetsTools(): ToolDef[] {
     "revoke_sheet_access",
     {
       description:
-        "Withdraw someone's access to a sheet you own. They may have kept a copy; this stops future access " +
-        "through their grant only. Requires confirm:true.",
+        "Remove someone's access to a sheet you own. The sheet moves to new keys: they keep what they already saw " +
+        "but can read and change nothing after, and earlier links stop working (people who keep access get the new " +
+        "keys). Older single-writer sheets only stop future access through the grant. Requires confirm:true.",
       inputSchema: { sheet: sheetRef, pubkey: z.string().describe("npub or hex pubkey"), confirm: z.boolean().optional() },
     },
     async (args: { sheet: string; pubkey: string; confirm?: boolean }) => {
@@ -245,11 +247,13 @@ function buildSheetsTools(): ToolDef[] {
     {
       description:
         "Make a sheets.formstr.app link to a sheet. The link carries the sheet's keys: anyone holding a `view` link " +
-        "can read it, anyone holding an `edit` link can change it, and it cannot be revoked. Requires confirm:true.",
+        "can read it, anyone holding an `edit` link can change it. The first edit link turns on editing by link. " +
+        "Removing anyone's access later moves the sheet to new keys, " +
+        "which ends every earlier link. Requires confirm:true.",
       inputSchema: { sheet: sheetRef, mode: z.enum(["view", "edit"]), confirm: z.boolean().optional() },
     },
     async (args: { sheet: string; mode: "view" | "edit"; confirm?: boolean }) => {
-      const blocked = requireConfirm("get_sheet_link", args, `creates an irrevocable ${args.mode} link to ${args.sheet}`);
+      const blocked = requireConfirm("get_sheet_link", args, `creates a ${args.mode} link to ${args.sheet} that anyone holding it can use`);
       if (blocked) return blocked;
       const link = await sheets.sheetLink(args.sheet, args.mode);
       return ok(`${args.mode === "edit" ? "Edit" : "View"} link: ${link}`, { link });

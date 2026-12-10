@@ -43,6 +43,20 @@ export interface LibraryEntry {
   source?: "owned" | "grant" | "link";
   /** Bytes the sheet takes in storage (encrypted root plus its Blossom blobs), as last seen. */
   storedBytes?: number;
+  /** Set for a collaborative sheet (every sheet the app makes now): each writer keeps their own version. */
+  collab?: CollabKeys;
+}
+
+/** The keys of a collaborative sheet besides the current view key (docs/collaboration.md in the app). */
+export interface CollabKeys {
+  /** The current epoch; `viewKey` is its key. */
+  epoch: number;
+  /** View keys by epoch (older ones still open versions written before a key change). */
+  viewKeys: Record<string, string>;
+  /** Holds the edit link's write key: may write when the owner allows link writers. */
+  linkWriteKey?: string;
+  /** The sharing mode as last seen in the roster. */
+  mode?: "invited" | "link";
 }
 
 export interface SheetMetaPayload {

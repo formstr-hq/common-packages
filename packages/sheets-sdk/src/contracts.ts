@@ -41,6 +41,8 @@ export interface SheetsCtx {
   fetch: typeof fetch;
   /** Chunks already on Blossom, per sheet coordinate and tab id, so a save re-uploads only what changed. */
   reuse: Map<string, Map<string, import("./format/chunks").ChunkMemory[]>>;
+  /** Who this instance writes each collaborative sheet as (author key and attestation), by sheet coordinate. */
+  writers: Map<string, import("./services/collab").Writer>;
 }
 
 export class SignerRequiredError extends Error {

@@ -1,3 +1,4 @@
+// Copied from the Formstr Sheets app (src/lib/workbook/ids.ts); keep the two the same.
 // Stable row and column ids (spec: "Rows, columns and chunks").
 //
 // A row id is `<tag>.<n>`: a 4-character tag chosen per device plus a counter, so two devices never
@@ -135,10 +136,20 @@ export function legacyCols(count: number): string[] {
   return Array.from({ length: Math.max(0, count) }, (_, index) => legacyColId(index));
 }
 
-/** `cols` extended with legacy ids until it has `count` entries. */
+/**
+ * `cols` extended with legacy ids until it has `count` entries. New ids continue after the highest legacy id in the
+ * list, not at the position: after a column was deleted, the position's id may already be taken (two columns with one
+ * id would put cells in the wrong column). For a list with no gaps both are the same.
+ */
 export function padCols(cols: readonly string[] | undefined, count: number): string[] {
   const out = [...(cols ?? [])];
-  for (let index = out.length; index < count; index++) out.push(legacyColId(index));
+  if (out.length >= count) return out;
+  let next = out.length;
+  for (const id of out) {
+    const legacy = /^c(\d+)$/.exec(id);
+    if (legacy) next = Math.max(next, Number(legacy[1]) + 1);
+  }
+  while (out.length < count) out.push(legacyColId(next++));
   return out;
 }
 

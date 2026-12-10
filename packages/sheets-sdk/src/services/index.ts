@@ -1,3 +1,3 @@
-export { coordinateFor, grantToEntry, listEntries, loadGrantedEntries, loadOwnedEntries, normalizeEntry, parseCoordinate, saveEntry, uploadServers } from "./library";
+export { coordinateFor, grantToEntry, listEntries, loadGrantedEntries, loadInvitedEntries, loadOwnedEntries, normalizeEntry, parseCoordinate, saveEntry, uploadServers } from "./library";
 export { createSheet, deleteSheet, fetchSheetEvent, openSheet, saveSheet, type OpenOptions, type OpenedSheet } from "./sheets";
-export { entryFromShareLink, revokeAccess, shareLink, shareSheet } from "./sharing";
+export { entryFromShareLink, revokeAccess, setLinkEditing, shareLink, shareSheet } from "./sharing";

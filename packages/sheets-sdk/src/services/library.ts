@@ -7,7 +7,9 @@ import { npubEncode } from "nostr-tools/nip19";
 
 import { CLIENT_TAG, SHEET_KINDS } from "../constants";
 import type { SheetsCtx } from "../contracts";
-import type { Collaborator, LibraryEntry, SheetGrantPayload, SheetIndexPayload, SheetMetaPayload } from "../types";
+import type { CollabKeys, Collaborator, LibraryEntry, SheetGrantPayload, SheetIndexPayload, SheetMetaPayload } from "../types";
+import { KIND_INVITE, unwrapInvitation } from "../collab/versions";
+import { entryFromInvitation, latestInvitations, type ReceivedInvitation } from "../collab/sharing";
 
 export function coordinateFor(editPubkey: string, sheetId: string): string {
   return `${SHEET_KINDS.sheet}:${editPubkey}:${sheetId}`;
@@ -30,6 +32,21 @@ function normalizeCollaborator(raw: unknown): Collaborator | null {
   const item = raw as Partial<Collaborator>;
   if (!isHexKey(item.pubkey) || (item.role !== "viewer" && item.role !== "editor")) return null;
   return { pubkey: item.pubkey, npub: item.npub || npubEncode(item.pubkey), name: item.name, picture: item.picture, role: item.role, grantedAt: item.grantedAt };
+}
+
+/** A collaborative sheet's keys as stored; undefined when absent or unusable. */
+function normalizeCollab(raw: unknown): CollabKeys | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const item = raw as Partial<CollabKeys>;
+  if (typeof item.epoch !== "number" || !item.viewKeys || typeof item.viewKeys !== "object") return undefined;
+  const viewKeys: Record<string, string> = {};
+  for (const [epoch, key] of Object.entries(item.viewKeys)) if (isHexKey(key)) viewKeys[epoch] = key;
+  return {
+    epoch: item.epoch,
+    viewKeys,
+    ...(isHexKey(item.linkWriteKey) ? { linkWriteKey: item.linkWriteKey } : {}),
+    ...(item.mode === "invited" || item.mode === "link" ? { mode: item.mode } : {}),
+  };
 }
 
 /** A library entry as stored, checked and with defaults filled in; null when it is unusable. */
@@ -71,6 +88,8 @@ export function normalizeEntry(raw: unknown): LibraryEntry | null {
     lastEventId: item.lastEventId,
     source: item.source ?? (role === "owner" ? "owned" : "link"),
     storedBytes: item.storedBytes,
+    // Kept as it is: an entry saved back without it would turn a collaborative sheet into a single-writer one.
+    ...(normalizeCollab(item.collab) ? { collab: normalizeCollab(item.collab) } : {}),
   };
 }
 
@@ -169,11 +188,28 @@ export async function loadGrantedEntries(ctx: SheetsCtx): Promise<LibraryEntry[]
   return entries;
 }
 
-/** Everything in the library, newest first. An owned entry wins over a grant for the same sheet. */
+/**
+ * Collaborative sheets the user was invited to: NIP-59 gift wraps holding an invitation from the owner. The newest
+ * invitation per sheet and sender counts; one that ends access (revoked) removes the sheet.
+ */
+export async function loadInvitedEntries(ctx: SheetsCtx): Promise<LibraryEntry[]> {
+  const signer = await ctx.getSigner();
+  const pubkey = await signer.getPublicKey();
+  const wraps = await ctx.runtime.querySync(ctx.relays, { kinds: [1059], "#p": [pubkey], "#k": [String(KIND_INVITE)], limit: 500 }, 8000);
+  const received: ReceivedInvitation[] = [];
+  for (const wrap of wraps) {
+    const item = await unwrapInvitation(signer, wrap);
+    if (item) received.push(item);
+  }
+  return latestInvitations(received).flatMap((item) => entryFromInvitation(item.invitation, item.sender, item.createdAt) ?? []);
+}
+
+/** Everything in the library, newest first. An owned entry wins over an invitation, an invitation over a grant. */
 export async function listEntries(ctx: SheetsCtx): Promise<LibraryEntry[]> {
-  const [owned, granted] = await Promise.all([loadOwnedEntries(ctx), loadGrantedEntries(ctx)]);
+  const [owned, granted, invited] = await Promise.all([loadOwnedEntries(ctx), loadGrantedEntries(ctx), loadInvitedEntries(ctx).catch(() => [])]);
   const byCoordinate = new Map<string, LibraryEntry>();
   for (const entry of granted) byCoordinate.set(entry.coordinate, entry);
+  for (const entry of invited) byCoordinate.set(entry.coordinate, entry);
   for (const entry of owned) byCoordinate.set(entry.coordinate, entry);
   return [...byCoordinate.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }

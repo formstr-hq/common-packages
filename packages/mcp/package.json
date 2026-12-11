@@ -1,6 +1,6 @@
 {
   "name": "@formstr/mcp",
-  "version": "0.11.4",
+  "version": "0.12.0",
   "description": "Model Context Protocol server for the Formstr super-app — drive Nostr forms (and more) from any MCP host, with secure keychain/NIP-46 login.",
   "keywords": [
     "mcp",

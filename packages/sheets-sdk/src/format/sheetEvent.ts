@@ -9,7 +9,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey, nip44, type Event, type
 import { bytesToHex, hexToBytes } from "nostr-tools/utils";
 import type { FileSigner } from "@formstr/drive-sdk";
 
-import { CLIENT_TAG, SHEET_KINDS } from "../constants";
+import { SHEET_KINDS } from "../constants";
 import { UnsupportedSheetFormatError } from "../contracts";
 import {
   MAX_REPLICAS,
@@ -247,11 +247,7 @@ export function sheetEventFromRoot(params: { sheetId: string; viewKey: string; e
     created_at: params.createdAt ?? Math.floor(Date.now() / 1000),
     tags: [
       ["d", params.sheetId],
-      ["t", "formstr-sheet"],
-      ["client", CLIENT_TAG],
-      ["encrypted", "nip44"],
       ["v", String(ROOT_VERSION)],
-      ["storage", storageOf(root)],
     ],
     content: encryptWithSecret(serializeRoot(root), params.viewKey),
   };
@@ -296,7 +292,7 @@ export function buildSheetDeletionEvent(params: { sheetId: string; editKey: stri
   const tags: string[][] = [["a", `${SHEET_KINDS.sheet}:${getPublicKey(hexToBytes(params.editKey))}:${params.sheetId}`]];
   if (params.eventId) tags.push(["e", params.eventId]);
   return finalizeEvent(
-    { kind: 5, created_at: params.createdAt ?? Math.floor(Date.now() / 1000), tags, content: "Delete spreadsheet" },
+    { kind: 5, created_at: params.createdAt ?? Math.floor(Date.now() / 1000), tags, content: "" },
     hexToBytes(params.editKey),
   );
 }

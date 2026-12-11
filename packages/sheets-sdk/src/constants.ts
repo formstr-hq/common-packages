@@ -17,7 +17,6 @@ export const SHEET_KINDS = {
 export const KIND_SHEET = SHEET_KINDS.sheet;
 
 export const UPLOAD_PREFS_D = "formstr-sheets:upload-prefs";
-export const CLIENT_TAG = "formstr-sheets";
 export const APP_URL = "https://sheets.formstr.app";
 export const SHARE_HASH_PREFIX = "#nkeys=";
 

@@ -7,7 +7,7 @@
 
 import { finalizeEvent, generateSecretKey, getPublicKey, nip44, verifyEvent, type Event, type EventTemplate } from "nostr-tools";
 import { bytesToHex, hexToBytes } from "nostr-tools/utils";
-import { CLIENT_TAG, KIND_SHEET } from "../constants";
+import { KIND_SHEET } from "../constants";
 import { decryptWithSecret, encryptWithSecret } from "../format/sheetEvent";
 import { ROOT_VERSION_COLLAB, isSheetRootV2, serializeRoot, type SheetRootV2 } from "../format/root";
 
@@ -54,6 +54,8 @@ export interface PersonSigner {
 
 export const coordinateOf = (anchor: string, sheetId: string) => `${KIND_SHEET}:${anchor}:${sheetId}`;
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+/** Now, moved back by a random amount of up to two days. */
+const blurredNow = () => nowSeconds() - Math.floor(Math.random() * 2 * 24 * 60 * 60);
 const tagValue = (event: Pick<Event, "tags">, name: string) => event.tags.find((tag) => tag[0] === name)?.[1];
 
 /** A fresh per-sheet author key (hex secret). */
@@ -126,9 +128,6 @@ export function buildVersionEvent(params: {
       ["d", params.keys.sheetId],
       ["a", coordinateOf(params.keys.anchor, params.keys.sheetId)],
       ["v", String(ROOT_VERSION_COLLAB)],
-      ["epoch", String(params.epoch)],
-      ["client", CLIENT_TAG],
-      ["encrypted", "nip44"],
     ],
     content: encryptWithSecret(serializeRoot(root), params.keys.viewKeys[params.epoch]),
   };
@@ -138,6 +137,7 @@ export function buildVersionEvent(params: {
 /** Reads a version event; null when no key we hold opens it or it is not a sheet. */
 export function readVersion(event: Event, keys: SheetKeys): Version | null {
   if (event.kind !== KIND_SHEET || tagValue(event, "d") !== keys.sheetId) return null;
+  // Versions from before the epoch stopped being a tag (it showed relays when someone was removed) name theirs.
   const hinted = Number(tagValue(event, "epoch") ?? "0");
   const epochs = [hinted, ...Object.keys(keys.viewKeys).map(Number).filter((e) => e !== hinted)].filter((e) => keys.viewKeys[e]);
   for (const epoch of epochs) {
@@ -183,7 +183,7 @@ export function buildRosterEvent(params: { keys: SheetKeys; roster: Roster; anch
     {
       kind: KIND_ROSTER,
       created_at: params.createdAt ?? nowSeconds(),
-      tags: [["d", params.keys.sheetId], ["client", CLIENT_TAG], ["encrypted", "nip44"]],
+      tags: [["d", params.keys.sheetId]],
       content: encryptWithSecret(JSON.stringify(params.roster), params.keys.viewKeys[params.roster.epoch]),
     },
     hexToBytes(params.anchorSecret),
@@ -237,11 +237,13 @@ export async function wrapInvitation(signer: PersonSigner, recipient: string, in
   if (!signer.nip44Encrypt) throw new Error("Your signer can't encrypt (NIP-44), so it can't send invitations.");
   const sender = await signer.getPublicKey();
   const rumor = { kind: KIND_INVITE, created_at: nowSeconds(), tags: [["d", `${invitation.sheetId}:${recipient}`]], content: JSON.stringify(invitation), pubkey: sender };
-  const seal = await signer.signEvent({ kind: 13, created_at: nowSeconds(), tags: [], content: await signer.nip44Encrypt(recipient, JSON.stringify(rumor)) });
+  // The seal and the wrap carry a time up to two days in the past (NIP-59), so relays can't tell when the owner
+  // shared the sheet; the true time stays inside, on the rumor.
+  const seal = await signer.signEvent({ kind: 13, created_at: blurredNow(), tags: [], content: await signer.nip44Encrypt(recipient, JSON.stringify(rumor)) });
   const ephemeral = generateSecretKey();
   const key = nip44.v2.utils.getConversationKey(ephemeral, recipient);
   return finalizeEvent(
-    { kind: 1059, created_at: nowSeconds(), tags: [["p", recipient], ["k", String(KIND_INVITE)]], content: nip44.v2.encrypt(JSON.stringify(seal), key) },
+    { kind: 1059, created_at: blurredNow(), tags: [["p", recipient], ["k", String(KIND_INVITE)]], content: nip44.v2.encrypt(JSON.stringify(seal), key) },
     ephemeral,
   );
 }

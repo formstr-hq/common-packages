@@ -164,3 +164,17 @@ describe("collaborative sheets", () => {
     expect((await alice.read(entry.coordinate)).values).toEqual([["x"], ["by link"], ["signed in"], ["owner"]]);
   });
 });
+
+describe("what relays can see", () => {
+  it("library entries don't name their sheet, and no event carries a client tag", async () => {
+    const { runtime, sdk } = setup();
+    const alice = sdk();
+    const entry = await alice.create({ title: "Private", tabs: [{ name: "Main" }] });
+    await alice.share(entry.coordinate, fakeSigner().pubkey, "editor");
+    for (const event of runtime.published) {
+      expect(event.tags.some((tag) => tag[0] === "client" || tag[0] === "encrypted" || tag[0] === "epoch")).toBe(false);
+      if (event.kind === 33462) expect(JSON.stringify(event.tags)).not.toContain(entry.id);
+    }
+    expect((await alice.listSheets()).map((item) => item.coordinate)).toEqual([entry.coordinate]);
+  });
+});

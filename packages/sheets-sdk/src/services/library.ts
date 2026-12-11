@@ -5,7 +5,8 @@
 import type { Event } from "nostr-tools";
 import { npubEncode } from "nostr-tools/nip19";
 
-import { CLIENT_TAG, SHEET_KINDS } from "../constants";
+import { SHEET_KINDS } from "../constants";
+import { sha256Hex } from "../format/hash";
 import type { SheetsCtx } from "../contracts";
 import type { CollabKeys, Collaborator, LibraryEntry, SheetGrantPayload, SheetIndexPayload, SheetMetaPayload } from "../types";
 import { KIND_INVITE, unwrapInvitation } from "../collab/versions";
@@ -149,9 +150,12 @@ export async function loadOwnedEntries(ctx: SheetsCtx): Promise<LibraryEntry[]> 
       continue;
     }
     const meta = parsed as SheetMetaPayload;
+    // The address comes from the entry itself: the tag is a hash (libraryDTag), or the address in older entries.
+    const coordinate = (meta.entry as { coordinate?: unknown } | undefined)?.coordinate;
+    const key = typeof coordinate === "string" && coordinate ? coordinate : d;
     if (meta.deleted) {
-      deleted.add(d);
-      entries.delete(d);
+      deleted.add(key);
+      entries.delete(key);
       continue;
     }
     const entry = normalizeEntry(meta.entry ?? meta);
@@ -214,22 +218,30 @@ export async function listEntries(ctx: SheetsCtx): Promise<LibraryEntry[]> {
   return [...byCoordinate.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/**
+ * The `d` tag of a library entry: a hash of the sheet's address with a key only the entry's holder has, so relays
+ * can't list the sheets an account owns (same as the app's lib/libraryTag.ts). Readers take the address from the
+ * decrypted entry; entries saved before this are tagged with the address itself.
+ */
+export function libraryDTag(entry: Pick<LibraryEntry, "coordinate" | "editKey" | "viewKey">): Promise<string> {
+  return sha256Hex(new TextEncoder().encode(`formstr-sheets:library:${entry.coordinate}:${entry.editKey ?? entry.viewKey}`));
+}
+
 /** Publishes the owner's library entry for a sheet (or its tombstone). Grants are the owner's to keep, not the recipient's. */
 export async function saveEntry(ctx: SheetsCtx, entry: LibraryEntry, deleted = false): Promise<Event | null> {
   if (entry.source === "grant") return null;
   const signer = await ctx.getSigner();
   const pubkey = await signer.getPublicKey();
   const payload: SheetMetaPayload = { version: 1, entry, ...(deleted ? { deleted: true } : {}) };
-  const previous = await ctx.runtime.querySync(ctx.relays, { kinds: [SHEET_KINDS.meta], authors: [pubkey], "#d": [entry.coordinate], limit: 1 }, 4000);
+  const d = await libraryDTag(entry);
+  const previous = await ctx.runtime.querySync(ctx.relays, { kinds: [SHEET_KINDS.meta], authors: [pubkey], "#d": [d, entry.coordinate], limit: 2 }, 4000);
   const lastAt = previous.reduce((max, event) => Math.max(max, event.created_at), 0);
   const event = await signer.signEvent({
     kind: SHEET_KINDS.meta,
     // Strictly newer than what is there: a replaceable event that ties on created_at may lose to the old one.
     created_at: Math.max(Math.floor(Date.now() / 1000), lastAt + 1),
     tags: [
-      ["d", entry.coordinate],
-      ["client", CLIENT_TAG],
-      ["encrypted", "nip44"],
+      ["d", d],
     ],
     content: await signer.nip44Encrypt(pubkey, JSON.stringify(payload)),
   });

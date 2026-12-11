@@ -10,7 +10,7 @@ export {
 export type { NostrRuntime, SheetsCtx, SheetsSigner, SubscriptionHandle } from "./contracts";
 export { SimplePoolRuntime } from "./runtime/pool";
 
-export { APP_URL, CLIENT_TAG, DEFAULT_RELAYS, SHARE_HASH_PREFIX, SHEET_KINDS } from "./constants";
+export { APP_URL, DEFAULT_RELAYS, SHARE_HASH_PREFIX, SHEET_KINDS } from "./constants";
 export type { CollabKeys, Collaborator, LibraryEntry, SheetGrantPayload, SheetMetaPayload, SheetRole } from "./types";
 export { AccessRemovedError, canWrite, isCollab } from "./services/collab";
 

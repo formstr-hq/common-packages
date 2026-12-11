@@ -8,7 +8,7 @@
 import { naddrEncode, decode as nip19Decode } from "nostr-tools/nip19";
 import { npubEncode } from "nostr-tools/nip19";
 
-import { APP_URL, CLIENT_TAG, SHARE_HASH_PREFIX, SHEET_KINDS } from "../constants";
+import { APP_URL, SHARE_HASH_PREFIX, SHEET_KINDS } from "../constants";
 import type { SheetsCtx } from "../contracts";
 import { decodeNKeys, encodeNKeys } from "../format/nkeys";
 import type { LibraryEntry, SheetGrantPayload } from "../types";
@@ -32,7 +32,7 @@ function requireOwner(entry: LibraryEntry): void {
   if (entry.role !== "owner") throw new Error(`Only the owner can manage access to "${entry.title}".`);
 }
 
-async function publishGrant(ctx: SheetsCtx, entry: LibraryEntry, pubkey: string, payload: SheetGrantPayload, revoked: boolean): Promise<void> {
+async function publishGrant(ctx: SheetsCtx, entry: LibraryEntry, pubkey: string, payload: SheetGrantPayload): Promise<void> {
   const signer = await ctx.getSigner();
   const relays = [...new Set([...relaysFor(ctx, entry), ...(await inboxRelays(ctx, pubkey))])];
   const d = `${entry.id}:${pubkey}`;
@@ -44,11 +44,6 @@ async function publishGrant(ctx: SheetsCtx, entry: LibraryEntry, pubkey: string,
     tags: [
       ["d", d],
       ["p", pubkey],
-      ["a", entry.coordinate],
-      ["t", "sheet-grant"],
-      ...(revoked ? [["revoked", "1"]] : []),
-      ["client", CLIENT_TAG],
-      ["encrypted", "nip44"],
     ],
     content: await signer.nip44Encrypt(pubkey, JSON.stringify(payload)),
   });
@@ -205,7 +200,6 @@ export async function shareSheet(ctx: SheetsCtx, entry: LibraryEntry, pubkey: st
       color: entry.color,
       relayHints: entry.relayHints,
     },
-    false,
   );
   const updated: LibraryEntry = {
     ...entry,
@@ -243,7 +237,6 @@ export async function revokeAccess(ctx: SheetsCtx, entry: LibraryEntry, pubkey: 
       color: entry.color,
       relayHints: entry.relayHints,
     },
-    true,
   );
   const updated: LibraryEntry = { ...entry, sharedWith: entry.sharedWith.filter((person) => person.pubkey !== pubkey) };
   await saveEntry(ctx, updated);

@@ -10,14 +10,25 @@ import type { EventTemplate, Event, Filter } from "nostr-tools";
 import { finalizeEvent, nip19 } from "nostr-tools";
 
 import {
+  DOCUMENT_KINDS,
   PAGES_KINDS,
+  upgradedDocumentAddress,
   type DocMetadata,
   type PageDocument,
   type PageSummary,
   type ShareResult,
   type SharedPageEntry,
 } from "./types";
-import { generateViewKey, encryptWithViewKey, decryptWithViewKey, hexToBytes } from "./viewKey";
+import { generateViewKey, encryptWithViewKey, decryptWithViewKey, hexToBytes, pubkeyFromHex } from "./viewKey";
+import {
+  documentTitle,
+  markdownToRichDocument,
+  parseDocumentContent,
+  richDocumentToMarkdown,
+  type PMNode,
+  type RichStorageState,
+} from "./richDocument";
+import { prepareRichDocumentForStorage, resolveRichDocument } from "./bodyStorage";
 import {
   authorSet,
   collabRoom,
@@ -39,29 +50,72 @@ const RELAYS = () => relayManager.getRelaysForModule("pages");
 // ── Save / Update ───────────────────────────────────────
 
 export interface SavePageParams {
+  /** Markdown body. Ignored when `doc` is given. */
   content: string;
+  /** Rich body to store as-is (rich documents only). */
+  doc?: PMNode;
   existingId?: string;
   /** When set, encrypt under this viewKey (shared doc) instead of owner self. */
   viewKey?: string;
   /** When set, sign the event with this key (recipient-editable shared doc). */
   editKey?: string;
+  /** Blossom servers for chunked bodies (large rich documents). */
+  blossomServers?: string[];
+  /** Document kind when it can't be discovered (defaults: existing kind, else rich). */
+  kind?: number;
 }
 
+/**
+ * Create or update a document. New documents are rich (kind 33458). An existing
+ * document keeps its kind, except a personal (never shared) legacy page, which
+ * is upgraded to the rich kind on save exactly as the app does: same author and
+ * d-tag, metadata moved over, legacy event retired with a NIP-09 deletion.
+ */
 export async function savePage(params: SavePageParams): Promise<PageDocument> {
   const signer = await signerManager.getSigner();
   const dTag = params.existingId ?? randomId(6);
+  const author = params.editKey ? pubkeyFromHex(params.editKey) : await signer.getPublicKey();
+  const existing = params.existingId ? await fetchNewestDocumentEvent(author, dTag) : null;
+  // A shared doc's current version may be another author's: it decides the
+  // kind for a first-time editor and is the body whose extra nodes we keep.
+  const tip =
+    params.existingId && params.viewKey ? await fetchRoomTip(dTag, params.viewKey) : null;
+  const current = tip ?? existing;
+
+  let kind: number = existing?.kind ?? tip?.kind ?? params.kind ?? PAGES_KINDS.richDocument;
+  let upgradeFrom: string | null = null;
+  if (kind === PAGES_KINDS.document && !params.viewKey && !params.editKey) {
+    const legacyAddress = `${PAGES_KINDS.document}:${author}:${dTag}`;
+    const meta = await fetchDocMetadata(legacyAddress).catch(() => undefined);
+    // Shared pages keep their kind so recipients' links keep working.
+    if (!meta?.viewKey && !meta?.editKey && !meta?.sharedAs) {
+      kind = PAGES_KINDS.richDocument;
+      upgradeFrom = legacyAddress;
+    }
+  }
+
+  const previous =
+    current && current.kind === PAGES_KINDS.richDocument
+      ? await readRichBody(current.content, params.viewKey)
+      : undefined;
+  const body = await encodeBody(kind, params, previous);
 
   // Owner self-encryption for personal docs; viewKey self-conversation for shared
   // ones — exactly the standalone's encryptContent(content, viewKey?).
   const encrypted = params.viewKey
-    ? await encryptWithViewKey(params.viewKey, params.content)
-    : await nip44SelfEncrypt(signer, params.content);
+    ? await encryptWithViewKey(params.viewKey, body.content)
+    : await nip44SelfEncrypt(signer, body.content);
 
   // No plaintext title tag (the standalone keeps the doc fully private; the
   // title is the decrypted first line).
   const template: EventTemplate = {
-    kind: PAGES_KINDS.document,
-    created_at: Math.floor(Date.now() / 1000),
+    kind,
+    // Relays drop a replaceable event that is not strictly newer than the one
+    // it replaces, and created_at has 1s granularity.
+    created_at:
+      existing?.kind === kind
+        ? Math.max(Math.floor(Date.now() / 1000), existing.created_at + 1)
+        : Math.floor(Date.now() / 1000),
     // Shared docs add `["a", room]` (v2); personal docs keep the bare `d` tag.
     tags: contentTags(dTag, params.viewKey),
     content: encrypted,
@@ -73,11 +127,17 @@ export async function savePage(params: SavePageParams): Promise<PageDocument> {
 
   await nostrRuntime.publish(RELAYS(), signed);
 
+  const address = `${kind}:${signed.pubkey}:${dTag}`;
+  if (upgradeFrom) await retireLegacyDocument(upgradeFrom, address);
+
   return {
     id: dTag,
-    address: `${PAGES_KINDS.document}:${signed.pubkey}:${dTag}`,
-    title: extractTitle(params.content),
-    content: params.content,
+    address,
+    kind,
+    title: body.title,
+    content: body.markdown,
+    ...(body.doc ? { doc: body.doc } : {}),
+    ...(body.storage ? { storage: body.storage } : {}),
     pubkey: signed.pubkey,
     createdAt: signed.created_at,
     isEncrypted: true,
@@ -85,6 +145,155 @@ export async function savePage(params: SavePageParams): Promise<PageDocument> {
     editKey: params.editKey,
     event: signed,
   };
+}
+
+interface EncodedBody {
+  /** Plaintext event content (before NIP-44). */
+  content: string;
+  markdown: string;
+  title: string;
+  doc?: PMNode;
+  storage?: RichStorageState;
+}
+
+interface RichBody extends RichStorageState {
+  doc?: PMNode;
+}
+
+/**
+ * Encode a body for `kind`. Rich bodies are built from Markdown with the
+ * previous version's non-Markdown nodes (headers/footers, Word blocks) carried
+ * over, and keep their chunk manifest, Blossom key and DOCX source.
+ */
+async function encodeBody(
+  kind: number,
+  input: { content: string; doc?: PMNode; blossomServers?: string[] },
+  previous?: RichBody,
+): Promise<EncodedBody> {
+  if (kind !== PAGES_KINDS.richDocument) {
+    const markdown = input.doc ? richDocumentToMarkdown(input.doc) : input.content;
+    return { content: markdown, markdown, title: extractTitle(markdown) };
+  }
+  const doc = input.doc ?? markdownToRichDocument(input.content, { previous: previous?.doc });
+  const prepared = await prepareRichDocumentForStorage(doc, {
+    ooxml: previous?.ooxml,
+    previous: previous?.bodyManifest,
+    blossomKey: previous?.blossomKey,
+    servers: input.blossomServers,
+  });
+  const storage: RichStorageState = {
+    ...(prepared.bodyManifest ? { bodyManifest: prepared.bodyManifest } : {}),
+    ...(prepared.blossomKey ? { blossomKey: prepared.blossomKey } : {}),
+    ...(previous?.ooxml ? { ooxml: previous.ooxml } : {}),
+  };
+  return {
+    content: prepared.content,
+    markdown: richDocumentToMarkdown(doc),
+    title: documentTitle(prepared.content) || "Untitled",
+    doc,
+    ...(Object.keys(storage).length > 0 ? { storage } : {}),
+  };
+}
+
+/**
+ * Decrypt and resolve the current rich body of a document event. Throws when a
+ * chunked body cannot be fetched: saving without it would drop the content
+ * Markdown cannot carry. Returns undefined when the event is not readable.
+ */
+async function readRichBody(ciphertext: string, viewKey?: string): Promise<RichBody | undefined> {
+  let plaintext: string;
+  try {
+    plaintext = viewKey
+      ? await decryptWithViewKey(viewKey, ciphertext)
+      : await nip44SelfDecrypt(await signerManager.getSigner(), ciphertext);
+  } catch {
+    return undefined;
+  }
+  const parsed = await resolveRichDocument(plaintext);
+  if (parsed.kind !== "rich") return undefined;
+  return {
+    doc: parsed.doc,
+    bodyManifest: parsed.bodyManifest,
+    blossomKey: parsed.blossomKey,
+    ooxml: parsed.ooxml,
+  };
+}
+
+/** Decode decrypted event content of either kind into the page fields. */
+async function decodeBody(plaintext: string): Promise<Pick<PageDocument, "title" | "content" | "doc" | "storage">> {
+  const parsed = await resolveRichDocument(plaintext);
+  if (parsed.kind !== "rich") return { title: extractTitle(parsed.markdown), content: parsed.markdown };
+  const storage: RichStorageState = {
+    ...(parsed.bodyManifest ? { bodyManifest: parsed.bodyManifest } : {}),
+    ...(parsed.blossomKey ? { blossomKey: parsed.blossomKey } : {}),
+    ...(parsed.ooxml ? { ooxml: parsed.ooxml } : {}),
+  };
+  return {
+    title: documentTitle(plaintext) || "Untitled",
+    content: parsed.doc ? richDocumentToMarkdown(parsed.doc) : "",
+    ...(parsed.doc ? { doc: parsed.doc } : {}),
+    ...(Object.keys(storage).length > 0 ? { storage } : {}),
+  };
+}
+
+/** Title of decrypted content of either kind, without fetching chunked bodies. */
+function titleOf(plaintext: string): string {
+  const parsed = parseDocumentContent(plaintext);
+  return parsed.kind === "rich" ? documentTitle(plaintext) || "Untitled" : extractTitle(parsed.markdown);
+}
+
+/** Newest content event at `author`/`d`, preferring the rich kind (an upgraded copy). */
+async function fetchNewestDocumentEvent(author: string, d: string): Promise<Event | null> {
+  const events = await nostrRuntime.querySync(RELAYS(), {
+    kinds: [...DOCUMENT_KINDS],
+    authors: [author],
+    "#d": [d],
+  } as Filter);
+  return preferredDocumentEvent(events);
+}
+
+/**
+ * Newest version of a shared doc across all authors, found by its room tag.
+ * The room is public, so only events that decrypt with the viewKey count.
+ */
+async function fetchRoomTip(d: string, viewKey: string): Promise<Event | null> {
+  const events = await nostrRuntime.querySync(RELAYS(), {
+    kinds: [...DOCUMENT_KINDS],
+    "#d": [d],
+    "#a": [collabRoom(viewKey)],
+  } as Filter);
+  const readable: Event[] = [];
+  for (const event of events) {
+    if (await decryptsWithViewKey(event, viewKey)) readable.push(event);
+  }
+  return selectTip(readable);
+}
+
+function preferredDocumentEvent(events: Event[]): Event | null {
+  const newest = (kind: number) =>
+    events
+      .filter((e) => e.kind === kind)
+      .reduce<Event | null>((a, b) => (!a || b.created_at > a.created_at ? b : a), null);
+  return newest(PAGES_KINDS.richDocument) ?? newest(PAGES_KINDS.document);
+}
+
+/**
+ * After an upgrade: move the legacy page's metadata (title, tags, layout) to the
+ * rich address in one write, then delete the legacy event. Best effort — the
+ * rich copy is already saved, and lists hide a legacy page once it exists.
+ */
+async function retireLegacyDocument(legacyAddress: string, richAddress: string): Promise<void> {
+  try {
+    const meta = await fetchDocMetadata(legacyAddress);
+    if (meta) await saveDocMetadata(richAddress, meta);
+  } catch {
+    /* metadata stays on the legacy address */
+  }
+  try {
+    await deletePage(legacyAddress);
+  } catch {
+    /* the rich copy still supersedes it */
+  }
 }
 
 // ── Fetch ───────────────────────────────────────────────
@@ -95,25 +304,32 @@ export async function fetchMyPages(viewKeys?: Map<string, string>): Promise<Page
   const relays = RELAYS();
 
   const events = await nostrRuntime.querySync(relays, {
-    kinds: [PAGES_KINDS.document],
+    kinds: [...DOCUMENT_KINDS],
     authors: [pubkey],
   } as Filter);
 
   const deletions = await fetchDeletions(relays, [pubkey]);
   const metadata = await fetchAllDocMetadata().catch(() => new Map<string, DocMetadata>());
 
-  // Newest-wins per d-tag, drop deleted.
+  // Newest-wins per address, drop deleted.
   const newest = new Map<string, Event>();
   for (const ev of events) {
     if (isPageDeleted(ev, deletions)) continue;
     const dTag = ev.tags.find((t) => t[0] === "d")?.[1] ?? "";
-    const prev = newest.get(dTag);
-    if (!prev || ev.created_at > prev.created_at) newest.set(dTag, ev);
+    const address = `${ev.kind}:${ev.pubkey}:${dTag}`;
+    const prev = newest.get(address);
+    if (!prev || ev.created_at > prev.created_at) newest.set(address, ev);
+  }
+  // An upgraded legacy page is superseded by its rich copy, even if a relay
+  // still serves the legacy event after the deletion request.
+  for (const address of [...newest.keys()]) {
+    const upgraded = upgradedDocumentAddress(address);
+    if (upgraded && newest.has(upgraded)) newest.delete(address);
   }
 
   const summaries: PageSummary[] = [];
-  for (const [dTag, ev] of newest) {
-    const address = `${PAGES_KINDS.document}:${ev.pubkey}:${dTag}`;
+  for (const [address, ev] of newest) {
+    const dTag = ev.tags.find((t) => t[0] === "d")?.[1] ?? "";
     const meta = metadata.get(address);
     const viewKey = meta?.viewKey ?? viewKeys?.get(address);
     // Custom title (rename) wins; else owner self-decrypt; else fall back to a known
@@ -122,11 +338,11 @@ export async function fetchMyPages(viewKeys?: Map<string, string>): Promise<Page
     let title = meta?.title || `Document ${dTag}`;
     if (!meta?.title) {
       try {
-        title = extractTitle(await nip44SelfDecrypt(signer, ev.content));
+        title = titleOf(await nip44SelfDecrypt(signer, ev.content));
       } catch {
         if (viewKey) {
           try {
-            title = extractTitle(await decryptWithViewKey(viewKey, ev.content));
+            title = titleOf(await decryptWithViewKey(viewKey, ev.content));
           } catch {
             /* keep fallback title */
           }
@@ -136,6 +352,7 @@ export async function fetchMyPages(viewKeys?: Map<string, string>): Promise<Page
     summaries.push({
       id: dTag,
       address,
+      kind: ev.kind,
       title,
       pubkey: ev.pubkey,
       createdAt: ev.created_at,
@@ -148,67 +365,70 @@ export async function fetchMyPages(viewKeys?: Map<string, string>): Promise<Page
   return summaries;
 }
 
+/**
+ * Fetch and decrypt one document. `kind` pins the document kind; without it
+ * both kinds are read and the rich one wins (a personal legacy page that was
+ * upgraded lives at the rich kind with the same author and d-tag). Rich bodies
+ * are returned as Markdown in `content` and as ProseMirror JSON in `doc`.
+ */
 export async function fetchPage(
   pubkey: string,
   docId: string,
   viewKey?: string,
+  kind?: number,
 ): Promise<PageDocument | null> {
   const relays = RELAYS();
+  const kinds = kind ? [kind] : [...DOCUMENT_KINDS];
 
   // v2 group document: a viewKey means resolve the tip across every authorized
   // author's slot (roster + mode), not just one author's newest event.
   if (viewKey) {
-    const tip = await resolveContentTip(pubkey, docId, viewKey, relays);
+    const tip = await resolveContentTip(pubkey, docId, viewKey, relays, kinds);
     if (tip) {
-      let content = tip.content;
-      let decrypted = false;
+      let plaintext: string | null = null;
       try {
-        content = await decryptWithViewKey(viewKey, tip.content);
-        decrypted = true;
+        plaintext = await decryptWithViewKey(viewKey, tip.content);
       } catch {
         /* return ciphertext if the viewKey is wrong */
       }
       return {
         id: docId,
-        address: rootAddress(pubkey, docId),
-        title: decrypted ? extractTitle(content) : `Document ${docId}`,
-        content,
+        address: rootAddress(pubkey, docId, tip.kind),
+        kind: tip.kind,
+        ...(plaintext !== null
+          ? await decodeBody(plaintext)
+          : { title: `Document ${docId}`, content: tip.content }),
         pubkey: tip.pubkey,
         createdAt: tip.created_at,
-        isEncrypted: !decrypted,
+        isEncrypted: plaintext === null,
         viewKey,
         event: tip,
       };
     }
   }
 
-  const event = await nostrRuntime.fetchOne(relays, {
-    kinds: [PAGES_KINDS.document],
-    authors: [pubkey],
-    "#d": [docId],
-    limit: 1,
-  } as Filter);
+  const event = preferredDocumentEvent(
+    await nostrRuntime.querySync(relays, { kinds, authors: [pubkey], "#d": [docId] } as Filter),
+  );
   if (!event) return null;
+  const address = `${event.kind}:${event.pubkey}:${docId}`;
 
-  let content = event.content;
-  let decrypted = false;
+  let plaintext: string | null = null;
   try {
-    content = viewKey
+    plaintext = viewKey
       ? await decryptWithViewKey(viewKey, event.content)
       : await nip44SelfDecrypt(await signerManager.getSigner(), event.content);
-    decrypted = true;
   } catch {
     /* fall through to the metadata viewKey */
   }
   // No viewKey supplied and owner self-decrypt failed: the user may hold a granted
   // viewKey in their doc metadata (upstream's shared-doc discovery model).
-  if (!decrypted && !viewKey) {
+  if (plaintext === null && !viewKey) {
     try {
-      const meta = await fetchDocMetadata(`${PAGES_KINDS.document}:${pubkey}:${docId}`);
+      const meta = await fetchDocMetadata(address);
       if (meta?.viewKey) {
-        content = await decryptWithViewKey(meta.viewKey, event.content);
+        plaintext = await decryptWithViewKey(meta.viewKey, event.content);
         viewKey = meta.viewKey;
-        decrypted = true;
       }
     } catch {
       /* return ciphertext if we can't decrypt */
@@ -217,12 +437,14 @@ export async function fetchPage(
 
   return {
     id: docId,
-    address: `${PAGES_KINDS.document}:${event.pubkey}:${docId}`,
-    title: decrypted ? extractTitle(content) : `Document ${docId}`,
-    content,
+    address,
+    kind: event.kind,
+    ...(plaintext !== null
+      ? await decodeBody(plaintext)
+      : { title: `Document ${docId}`, content: event.content }),
     pubkey: event.pubkey,
     createdAt: event.created_at,
-    isEncrypted: !decrypted,
+    isEncrypted: plaintext === null,
     viewKey,
     event,
   };
@@ -241,12 +463,15 @@ export async function fetchRoster(
   owner: string,
   d: string,
   viewKey: string,
+  kind?: number,
 ): Promise<DocRoster | null> {
   const signer = await signerManager.getSigner();
+  // The roster's `d` is the root address, which includes the document kind.
+  const kinds = kind ? [kind] : [...DOCUMENT_KINDS];
   const events = await nostrRuntime.querySync(RELAYS(), {
     kinds: [PAGES_KINDS.docMetadata],
     authors: [owner],
-    "#d": [rosterDTag(owner, d)],
+    "#d": kinds.map((k) => rosterDTag(owner, d, k)),
   } as Filter);
   if (events.length === 0) return null;
   const newest = events.reduce((a, b) => (b.created_at > a.created_at ? b : a));
@@ -280,12 +505,13 @@ async function resolveContentTip(
   d: string,
   viewKey: string,
   relays: string[],
+  kinds: number[],
 ): Promise<Event | null> {
-  const roster = await fetchRoster(owner, d, viewKey);
+  const roster = await fetchRoster(owner, d, viewKey, kinds.length === 1 ? kinds[0] : undefined);
   const filter = isOpenRoster(roster)
-    ? ({ kinds: [PAGES_KINDS.document], "#a": [collabRoom(viewKey)] } as Filter)
+    ? ({ kinds, "#a": [collabRoom(viewKey)] } as Filter)
     : ({
-        kinds: [PAGES_KINDS.document],
+        kinds,
         authors: authorSet(owner, roster),
         "#d": [d],
       } as Filter);
@@ -328,7 +554,7 @@ export async function deletePage(address: string): Promise<void> {
     created_at: Math.floor(Date.now() / 1000),
     tags: [
       ["a", address],
-      ["k", String(PAGES_KINDS.document)],
+      ["k", kindStr],
       ...versionIds.map((id) => ["e", id]),
     ],
     content: "Deleted via Formstr",
@@ -423,9 +649,15 @@ export async function sharePage(params: SharePageParams): Promise<ShareResult> {
     ? (params.editKey ?? originalMeta?.editKey ?? generateViewKey().hex)
     : undefined;
 
-  const encrypted = await encryptWithViewKey(viewKeyHex, params.content);
+  const kind = Number(params.address.split(":")[0]);
+  const previous =
+    kind === PAGES_KINDS.richDocument ? await readOwnRichBody(params.address) : undefined;
+  // A new address under the editKey starts its own chunk set; only Markdown-less
+  // nodes and the DOCX source carry over.
+  const body = await encodeBody(kind, params, previous && { doc: previous.doc, ooxml: previous.ooxml });
+  const encrypted = await encryptWithViewKey(viewKeyHex, body.content);
   const template: EventTemplate = {
-    kind: PAGES_KINDS.document,
+    kind,
     created_at: Math.floor(Date.now() / 1000),
     tags: [["d", dTag]],
     content: encrypted,
@@ -436,7 +668,7 @@ export async function sharePage(params: SharePageParams): Promise<ShareResult> {
 
   await nostrRuntime.publish(RELAYS(), signed);
 
-  const newAddress = `${PAGES_KINDS.document}:${signed.pubkey}:${dTag}`;
+  const newAddress = `${kind}:${signed.pubkey}:${dTag}`;
 
   // Record the share keys in doc metadata (upstream addSharedDoc) and, for an
   // edit-share of the user's own doc, mark the original as a backup pointing at
@@ -456,7 +688,7 @@ export async function sharePage(params: SharePageParams): Promise<ShareResult> {
 
 export interface GroupShareParams {
   address: string;
-  /** The current Markdown snapshot to publish under the viewKey. */
+  /** The current content as Markdown, published under the viewKey (converted for rich docs). */
   content: string;
   mode?: DocMode;
   /** Initial editor/viewer roster (restricted mode). */
@@ -470,10 +702,24 @@ export interface GroupShareResult extends ShareResult {
   members: DocMember[];
 }
 
-/** d-tag of a `33457:owner:d` address; tolerates colons in the identifier. */
-function splitAddress(address: string): { owner: string; d: string } | null {
-  const parsed = parseRootAddress(address);
-  return parsed ? { owner: parsed.owner, d: parsed.d } : null;
+/** Parts of a document address; tolerates colons in the identifier. */
+function splitAddress(address: string): { kind: number; owner: string; d: string } | null {
+  return parseRootAddress(address);
+}
+
+/**
+ * The user's own current rich body at `address` (self- or viewKey-encrypted),
+ * so republishing it keeps what Markdown cannot carry.
+ */
+async function readOwnRichBody(address: string): Promise<RichBody | undefined> {
+  const ref = parseRootAddress(address);
+  if (!ref) return undefined;
+  const event = await fetchNewestDocumentEvent(ref.owner, ref.d);
+  if (!event || event.kind !== ref.kind) return undefined;
+  const own = await readRichBody(event.content);
+  if (own) return own;
+  const viewKey = (await fetchDocMetadata(address).catch(() => undefined))?.viewKey;
+  return viewKey ? readRichBody(event.content, viewKey) : undefined;
 }
 
 /**
@@ -487,16 +733,20 @@ export async function publishGroupContent(
   d: string,
   viewKey: string,
   content: string,
+  kind: number = PAGES_KINDS.document,
 ): Promise<Event> {
   const signer = await signerManager.getSigner();
   if ((await signer.getPublicKey()) !== owner) {
     throw new Error("Only the document owner can publish the root content");
   }
+  const previous =
+    kind === PAGES_KINDS.richDocument ? await readOwnRichBody(rootAddress(owner, d, kind)) : undefined;
+  const body = await encodeBody(kind, { content }, previous);
   const signed = await signer.signEvent({
-    kind: PAGES_KINDS.document,
+    kind,
     created_at: Math.floor(Date.now() / 1000),
     tags: contentTags(d, viewKey),
-    content: await encryptWithViewKey(viewKey, content),
+    content: await encryptWithViewKey(viewKey, body.content),
   });
   await nostrRuntime.publish(RELAYS(), signed);
   return signed;
@@ -512,12 +762,13 @@ export async function saveRoster(
   d: string,
   viewKey: string,
   roster: DocRoster,
+  kind: number = PAGES_KINDS.document,
 ): Promise<void> {
   const signer = await signerManager.getSigner();
   if ((await signer.getPublicKey()) !== owner) {
     throw new Error("Only the document owner can write the roster");
   }
-  const dTag = rosterDTag(owner, d);
+  const dTag = rosterDTag(owner, d, kind);
   const prevEvent = await fetchNewestDocMetadataEvent(dTag);
   const content = await encryptWithViewKey(viewKey, JSON.stringify(roster));
   const signed = await signer.signEvent({
@@ -547,8 +798,8 @@ export async function enableGroupSharing(params: GroupShareParams): Promise<Grou
   const mode = params.mode ?? "restricted";
   const members = params.members ?? [];
 
-  await publishGroupContent(ref.owner, ref.d, viewKey, params.content);
-  await saveRoster(ref.owner, ref.d, viewKey, { v: 2, mode, tags: [], members });
+  await publishGroupContent(ref.owner, ref.d, viewKey, params.content, ref.kind);
+  await saveRoster(ref.owner, ref.d, viewKey, { v: 2, mode, tags: [], members }, ref.kind);
 
   const link = generateShareLink(params.address, viewKey);
   return { ...link, mode, members };
@@ -561,15 +812,22 @@ export async function updateRosterMembers(
   viewKey: string,
   members: DocMember[],
   mode?: DocMode,
+  kind: number = PAGES_KINDS.document,
 ): Promise<void> {
-  const current = await fetchRoster(owner, d, viewKey);
-  await saveRoster(owner, d, viewKey, {
-    v: 2,
-    mode: mode ?? current?.mode ?? "restricted",
-    title: current?.title,
-    tags: current?.tags ?? [],
-    members,
-  });
+  const current = await fetchRoster(owner, d, viewKey, kind);
+  await saveRoster(
+    owner,
+    d,
+    viewKey,
+    {
+      v: 2,
+      mode: mode ?? current?.mode ?? "restricted",
+      title: current?.title,
+      tags: current?.tags ?? [],
+      members,
+    },
+    kind,
+  );
 }
 
 /** Insert or update a member (idempotent by pubkey). */
@@ -655,19 +913,20 @@ export async function fetchSharedPages(): Promise<PageSummary[]> {
     // The owner's own view-only shares keep the owner's address — they already
     // appear under "my pages" (upstream skips own-pubkey events the same way).
     if (owner === userPubkey) continue;
-    const doc = await fetchPage(owner, dTag, viewKey);
+    const doc = await fetchPage(owner, dTag, viewKey, ref.kind);
     if (!doc) continue;
     // v2: write access is a roster role (or open mode), not an editKey.
     let canEdit = !!editKey;
     if (!canEdit) {
-      const roster = await fetchRoster(owner, dTag, viewKey).catch(() => null);
+      const roster = await fetchRoster(owner, dTag, viewKey, ref.kind).catch(() => null);
       canEdit =
         isOpenRoster(roster) ||
         !!roster?.members.some((m) => m.pubkey === userPubkey && m.role === "editor");
     }
     out.push({
       id: dTag,
-      address: rootAddress(owner, dTag),
+      address: rootAddress(owner, dTag, ref.kind),
+      kind: ref.kind,
       title: doc.title,
       pubkey: owner,
       createdAt: doc.createdAt,

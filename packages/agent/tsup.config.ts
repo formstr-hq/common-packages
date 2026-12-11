@@ -11,6 +11,8 @@ export default defineConfig({
     "services/polls/index": "src/services/polls/index.ts",
     "services/profile/index": "src/services/profile/index.ts",
     "services/mail/index": "src/services/mail/index.ts",
+    "services/kanban/index": "src/services/kanban/index.ts",
+    "services/sheets/index": "src/services/sheets/index.ts",
     "tools/index": "src/tools/index.ts",
   },
   format: ["esm", "cjs"],

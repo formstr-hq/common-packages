@@ -4,6 +4,14 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from "nos
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
 
+import { prepareRichDocumentForStorage } from "./bodyStorage";
+import {
+  markdownToRichDocument,
+  richDocumentToMarkdown,
+  type PMMark,
+  type PMNode,
+  type RichStorageState,
+} from "./richDocument";
 import { collabRoom, contentTags, parseRootAddress } from "./sharedDoc";
 import { PAGES_KINDS } from "./types";
 import { encryptWithViewKey, decryptWithViewKey } from "./viewKey";
@@ -404,6 +412,8 @@ export interface CollabSession {
   provider: NostrYjsProvider;
   /** Yjs module, kept so fragment helpers need no second import. */
   Y: typeof import("yjs");
+  /** Rich body storage (chunk manifest, Blossom key, DOCX source) carried into snapshots. */
+  storage?: RichStorageState;
 }
 
 const sessions = new Map<string, CollabSession>();
@@ -427,11 +437,15 @@ export async function createCollabProvider(opts: {
 }
 
 export interface OpenCollabOptions {
-  /** Root address `33457:<owner>:<d>`. */
+  /** Root address `<kind>:<owner>:<d>` (33458 rich, or 33457 legacy). */
   address: string;
   viewKey: string;
-  /** Markdown tip to seed an empty Y.Doc from (the durable baseline). */
+  /** Rich tip to seed an empty Y.Doc from (the durable baseline). Wins over `seedMarkdown`. */
+  seedDoc?: PMNode;
+  /** Markdown tip to seed an empty Y.Doc from (legacy documents). */
   seedMarkdown?: string;
+  /** Storage state of the rich tip, so snapshots stay chunked and reuse chunks. */
+  storage?: RichStorageState;
   relays?: string[];
   /** How long to wait for a peer's live state before seeding from Markdown. */
   graceMs?: number;
@@ -439,8 +453,8 @@ export interface OpenCollabOptions {
 
 /**
  * Open (or reuse) a live collaboration session for a document: connect to the
- * room, then seed an empty Y.Doc from the Markdown snapshot if no peer state
- * arrived within the grace window (two clients seeding the same Markdown would
+ * room, then seed an empty Y.Doc from the durable tip if no peer state
+ * arrived within the grace window (two clients seeding the same tip would
  * duplicate the document, so we wait first).
  */
 export async function openCollabSession(opts: OpenCollabOptions): Promise<CollabSession> {
@@ -471,13 +485,15 @@ export async function openCollabSession(opts: OpenCollabOptions): Promise<Collab
     awareness: provider.awareness,
     provider,
     Y: env.Y,
+    ...(opts.storage ? { storage: opts.storage } : {}),
   };
   sessions.set(session.id, session);
   provider.connect();
 
   await new Promise((r) => setTimeout(r, opts.graceMs ?? 1500));
-  if (opts.seedMarkdown && fragmentLength(ydoc) === 0 && session.awareness.getStates().size <= 1) {
-    replaceCollabDocument(session, opts.seedMarkdown);
+  if (fragmentLength(ydoc) === 0 && session.awareness.getStates().size <= 1) {
+    if (opts.seedDoc) replaceCollabRichDocument(session, opts.seedDoc);
+    else if (opts.seedMarkdown) replaceCollabDocument(session, opts.seedMarkdown);
   }
   return session;
 }
@@ -515,7 +531,8 @@ export function listCollabPeers(session: CollabSession): CollabPeer[] {
 }
 
 /**
- * Publish the current document as a durable Markdown snapshot (kind 33457),
+ * Publish the current document as a durable snapshot in the document's own
+ * kind — the rich ProseMirror envelope for 33458, Markdown for legacy 33457 —
  * viewKey-encrypted, signed by the configured signer. Yjs is ephemeral, so this
  * is what survives a session; an editor's snapshot lands in their own author
  * slot (the same per-author model as the shared app).
@@ -524,9 +541,28 @@ export async function publishCollabSnapshot(session: CollabSession, markdown?: s
   const ref = parseRootAddress(session.address);
   if (!ref) throw new Error(`Not a valid document address: ${session.address}`);
   const signer = await signerManager.getSigner();
-  const content = markdown ?? readCollabMarkdown(session);
+
+  let content: string;
+  if (ref.kind === PAGES_KINDS.richDocument) {
+    const live = readCollabDocument(session);
+    const doc = markdown === undefined ? live : markdownToRichDocument(markdown, { previous: live });
+    const prepared = await prepareRichDocumentForStorage(doc, {
+      ooxml: session.storage?.ooxml,
+      previous: session.storage?.bodyManifest,
+      blossomKey: session.storage?.blossomKey,
+    });
+    session.storage = {
+      ...session.storage,
+      ...(prepared.bodyManifest ? { bodyManifest: prepared.bodyManifest } : {}),
+      ...(prepared.blossomKey ? { blossomKey: prepared.blossomKey } : {}),
+    };
+    content = prepared.content;
+  } else {
+    content = markdown ?? readCollabMarkdown(session);
+  }
+
   const signed = (await signer.signEvent({
-    kind: PAGES_KINDS.document,
+    kind: ref.kind,
     created_at: Math.floor(Date.now() / 1000),
     tags: contentTags(ref.d, session.viewKey),
     content: await encryptWithViewKey(session.viewKey, content),
@@ -536,226 +572,138 @@ export async function publishCollabSnapshot(session: CollabSession, markdown?: s
 }
 
 // ── ProseMirror-in-Yjs fragment I/O (schema-agnostic) ───
+//
+// Same mapping as y-prosemirror (what the editor binds to): a node is a
+// Y.XmlElement named after its type with its attrs as attributes; a run of
+// text nodes is one Y.XmlText whose formatting attributes are the marks
+// (`{ [markType]: markAttrs }`). Overlapping marks of one type carry a
+// `--<hash>` suffix in y-prosemirror; it is stripped on read.
 
 function fragmentLength(ydoc: Y.Doc): number {
   return ydoc.getXmlFragment(FRAGMENT).length;
 }
 
-/** Concatenated text of a node (recursing through paragraph/list wrappers). */
-function nodeText(node: Y.XmlElement | Y.XmlText): string {
-  if (!("nodeName" in node)) return (node as Y.XmlText).toString();
-  const el = node as Y.XmlElement;
-  let out = "";
-  for (let i = 0; i < el.length; i++) {
-    const child = el.get(i) as Y.XmlElement | Y.XmlText | undefined;
-    if (child) out += nodeText(child);
+function marksToAttributes(marks: PMMark[] | undefined): Record<string, unknown> | undefined {
+  if (!marks || marks.length === 0) return undefined;
+  const attributes: Record<string, unknown> = {};
+  for (const mark of marks) attributes[mark.type] = mark.attrs ?? {};
+  return attributes;
+}
+
+function attributesToMarks(attributes: Record<string, unknown> | undefined): PMMark[] {
+  const marks: PMMark[] = [];
+  for (const [key, value] of Object.entries(attributes ?? {})) {
+    const type = key.replace(/--[A-Za-z0-9+/=]+$/, "");
+    const attrs = value && typeof value === "object" && Object.keys(value).length > 0 ? (value as Record<string, unknown>) : undefined;
+    marks.push(attrs ? { type, attrs } : { type });
+  }
+  return marks;
+}
+
+function toYChildren(Ymod: typeof import("yjs"), nodes: PMNode[]): Array<Y.XmlElement | Y.XmlText> {
+  const out: Array<Y.XmlElement | Y.XmlText> = [];
+  let run: Array<{ insert: string; attributes?: Record<string, unknown> }> | null = null;
+  for (const node of nodes) {
+    if (node.type === "text") {
+      if (!node.text) continue;
+      const attributes = marksToAttributes(node.marks);
+      (run ??= []).push(attributes ? { insert: node.text, attributes } : { insert: node.text });
+      continue;
+    }
+    if (run) {
+      const text = new Ymod.XmlText();
+      text.applyDelta(run);
+      out.push(text);
+      run = null;
+    }
+    out.push(toYElement(Ymod, node));
+  }
+  if (run) {
+    const text = new Ymod.XmlText();
+    text.applyDelta(run);
+    out.push(text);
   }
   return out;
 }
 
-function headingLevel(el: Y.XmlElement): number {
-  const raw = el.getAttribute("level");
-  const level = typeof raw === "number" ? raw : Number(raw);
-  return Number.isFinite(level) && level >= 1 && level <= 6 ? level : 1;
-}
-
-/** Serialize one block node to Markdown. */
-function blockToMarkdown(node: Y.XmlElement | Y.XmlText): string {
-  if (!("nodeName" in node)) return (node as Y.XmlText).toString();
-  const el = node as Y.XmlElement;
-  switch (el.nodeName) {
-    case "heading":
-      return `${"#".repeat(headingLevel(el))} ${nodeText(el)}`;
-    case "paragraph":
-      return nodeText(el);
-    case "blockquote":
-      return nodeText(el)
-        .split("\n")
-        .map((l) => `> ${l}`)
-        .join("\n");
-    case "codeBlock": {
-      const lang = el.getAttribute("language") ?? "";
-      return "```" + lang + "\n" + nodeText(el) + "\n```";
-    }
-    case "horizontalRule":
-      return "---";
-    default:
-      return nodeText(el);
+function toYElement(Ymod: typeof import("yjs"), node: PMNode): Y.XmlElement {
+  const el = new Ymod.XmlElement(node.type);
+  // Attribute values may be numbers/objects (heading `level`, band `source`);
+  // the default Y.XmlElement generic only advertises strings, so widen it.
+  const setAttr = el as unknown as { setAttribute(k: string, v: unknown): void };
+  for (const [key, value] of Object.entries(node.attrs ?? {})) {
+    if (value !== null && value !== undefined) setAttr.setAttribute(key, value);
   }
-}
-
-/** Serialize an entire Y.XmlFragment to Markdown (best-effort block subset). */
-export function readCollabMarkdown(session: CollabSession): string {
-  const frag = session.ydoc.getXmlFragment(FRAGMENT);
-  const lines: string[] = [];
-  for (let i = 0; i < frag.length; i++) {
-    const node = frag.get(i) as Y.XmlElement | Y.XmlText | undefined;
-    if (!node) continue;
-    if (!("nodeName" in node)) {
-      lines.push((node as Y.XmlText).toString());
-      continue;
-    }
-    const el = node as Y.XmlElement;
-    if (el.nodeName === "bulletList" || el.nodeName === "orderedList") {
-      const marker = el.nodeName === "bulletList" ? "-" : "1.";
-      const items: string[] = [];
-      for (let j = 0; j < el.length; j++) {
-        const item = el.get(j) as Y.XmlElement;
-        items.push(`${marker} ${nodeText(item)}`);
-      }
-      lines.push(items.join("\n"));
-      continue;
-    }
-    lines.push(blockToMarkdown(el));
-  }
-  return lines.join("\n\n");
-}
-
-function makeText(Ymod: typeof import("yjs"), text: string): Y.XmlText {
-  const t = new Ymod.XmlText();
-  if (text) t.insert(0, text);
-  return t;
-}
-
-function makeBlock(
-  Ymod: typeof import("yjs"),
-  nodeName: string,
-  text: string,
-  attrs: Record<string, string | number> = {},
-): Y.XmlElement {
-  const el = new Ymod.XmlElement(nodeName);
-  // Attribute values may be numbers (e.g. heading `level`); the default
-  // Y.XmlElement generic only advertises strings, so widen the setter.
-  const setAttr = el as unknown as { setAttribute(k: string, v: string | number): void };
-  for (const [k, v] of Object.entries(attrs)) setAttr.setAttribute(k, v);
-  el.insert(0, [makeText(Ymod, text)]);
+  const children = toYChildren(Ymod, node.content ?? []);
+  if (children.length > 0) el.insert(0, children);
   return el;
 }
 
-/**
- * Convert a Markdown subset to Yjs blocks. Supports headings, paragraphs,
- * bullet/ordered lists, blockquotes, fenced code blocks and horizontal rules —
- * the block types the editor renders. Inline emphasis is not reconstructed
- * (text is inserted verbatim); callers should treat this as a coarse writer.
- */
-export function markdownToBlocks(
-  Y: typeof import("yjs"),
-  markdown: string,
-): Array<Y.XmlElement> {
-  const blocks: Y.XmlElement[] = [];
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  let i = 0;
-
-  const isBlank = (l: string) => l.trim().length === 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-    if (isBlank(line)) {
-      i++;
-      continue;
-    }
-
-    const fence = line.match(/^```(\w*)\s*$/);
-    if (fence) {
-      const lang = fence[1];
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-        body.push(lines[i]);
-        i++;
-      }
-      i++; // closing fence
-      blocks.push(makeBlock(Y, "codeBlock", body.join("\n"), lang ? { language: lang } : {}));
-      continue;
-    }
-
-    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      const hr = new Y.XmlElement("horizontalRule");
-      blocks.push(hr);
-      i++;
-      continue;
-    }
-
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      blocks.push(makeBlock(Y, "heading", heading[2].trim(), { level: heading[1].length }));
-      i++;
-      continue;
-    }
-
-    if (/^>\s?/.test(line)) {
-      const quote: string[] = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) {
-        quote.push(lines[i].replace(/^>\s?/, ""));
-        i++;
-      }
-      const el = new Y.XmlElement("blockquote");
-      el.insert(0, [makeBlock(Y, "paragraph", quote.join("\n"))]);
-      blocks.push(el);
-      continue;
-    }
-
-    const bullet = line.match(/^[-*+]\s+(.*)$/);
-    if (bullet) {
-      const list = new Y.XmlElement("bulletList");
-      const items: Y.XmlElement[] = [];
-      while (i < lines.length) {
-        const m = lines[i].match(/^[-*+]\s+(.*)$/);
-        if (!m) break;
-        const item = new Y.XmlElement("listItem");
-        item.insert(0, [makeBlock(Y, "paragraph", m[1])]);
-        items.push(item);
-        i++;
-      }
-      list.insert(0, items);
-      blocks.push(list);
-      continue;
-    }
-
-    const ordered = line.match(/^\d+[.)]\s+(.*)$/);
-    if (ordered) {
-      const list = new Y.XmlElement("orderedList");
-      const items: Y.XmlElement[] = [];
-      while (i < lines.length) {
-        const m = lines[i].match(/^\d+[.)]\s+(.*)$/);
-        if (!m) break;
-        const item = new Y.XmlElement("listItem");
-        item.insert(0, [makeBlock(Y, "paragraph", m[1])]);
-        items.push(item);
-        i++;
-      }
-      list.insert(0, items);
-      blocks.push(list);
-      continue;
-    }
-
-    // Paragraph: consume consecutive non-blank, non-special lines.
-    const para: string[] = [];
-    while (
-      i < lines.length &&
-      !isBlank(lines[i]) &&
-      !/^(#{1,6})\s+/.test(lines[i]) &&
-      !/^[-*+]\s+/.test(lines[i]) &&
-      !/^\d+[.)]\s+/.test(lines[i]) &&
-      !/^>\s?/.test(lines[i]) &&
-      !/^```/.test(lines[i])
-    ) {
-      para.push(lines[i]);
-      i++;
-    }
-    blocks.push(makeBlock(Y, "paragraph", para.join("\n")));
+function fromY(node: Y.XmlElement | Y.XmlText): PMNode[] {
+  if (!("nodeName" in node)) {
+    const delta = (node as Y.XmlText).toDelta() as Array<{ insert: unknown; attributes?: Record<string, unknown> }>;
+    return delta
+      .filter((op) => typeof op.insert === "string" && op.insert !== "")
+      .map((op) => {
+        const marks = attributesToMarks(op.attributes);
+        return { type: "text", text: op.insert as string, ...(marks.length > 0 ? { marks } : {}) };
+      });
   }
-  return blocks;
+  const el = node as Y.XmlElement;
+  const attrs = el.getAttributes() as Record<string, unknown>;
+  const content: PMNode[] = [];
+  for (let i = 0; i < el.length; i++) {
+    const child = el.get(i) as Y.XmlElement | Y.XmlText | undefined;
+    if (child) content.push(...fromY(child));
+  }
+  return [
+    {
+      type: el.nodeName,
+      ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
+      ...(content.length > 0 ? { content } : {}),
+    },
+  ];
 }
 
-/** Replace the entire document with `markdown` (one Yjs transaction). */
-export function replaceCollabDocument(session: CollabSession, markdown: string): void {
+/** The live document as ProseMirror JSON. */
+export function readCollabDocument(session: CollabSession): PMNode {
   const frag = session.ydoc.getXmlFragment(FRAGMENT);
-  const blocks = markdownToBlocks(session.Y, markdown);
+  const content: PMNode[] = [];
+  for (let i = 0; i < frag.length; i++) {
+    const node = frag.get(i) as Y.XmlElement | Y.XmlText | undefined;
+    if (node) content.push(...fromY(node));
+  }
+  return { type: "doc", content };
+}
+
+/** The live document as Markdown (the app's export projection). */
+export function readCollabMarkdown(session: CollabSession): string {
+  return richDocumentToMarkdown(readCollabDocument(session));
+}
+
+/** Convert Markdown to Yjs blocks in the editor's node shapes (inline marks included). */
+export function markdownToBlocks(Y: typeof import("yjs"), markdown: string): Array<Y.XmlElement> {
+  if (!markdown.trim()) return [];
+  return (markdownToRichDocument(markdown).content ?? []).map((node) => toYElement(Y, node));
+}
+
+/** Replace the entire document with a rich doc (one Yjs transaction). */
+export function replaceCollabRichDocument(session: CollabSession, doc: PMNode): void {
+  const frag = session.ydoc.getXmlFragment(FRAGMENT);
+  const blocks = (doc.content ?? []).map((node) => toYElement(session.Y, node));
   session.ydoc.transact(() => {
     if (frag.length > 0) frag.delete(0, frag.length);
     if (blocks.length > 0) frag.insert(0, blocks);
   });
+}
+
+/**
+ * Replace the entire document with `markdown` (one Yjs transaction). Nodes
+ * Markdown can't express (headers/footers, Word blocks) are kept from the
+ * live document.
+ */
+export function replaceCollabDocument(session: CollabSession, markdown: string): void {
+  replaceCollabRichDocument(session, markdownToRichDocument(markdown, { previous: readCollabDocument(session) }));
 }
 
 /** Append `markdown` as new blocks at the end of the document. */

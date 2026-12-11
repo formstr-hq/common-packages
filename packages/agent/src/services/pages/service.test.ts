@@ -68,14 +68,28 @@ beforeEach(() => {
 });
 
 describe("savePage — wire format", () => {
-  it("publishes kind-33457 with ONLY a d tag (no plaintext title) and owner-encrypted content", async () => {
+  it("publishes a new doc as kind-33458 with ONLY a d tag (no plaintext title) and owner-encrypted content", async () => {
     await savePage({ content: "# My Doc\n\ntext", existingId: "doc123" });
     const e = (nostrRuntime.publish as any).mock.calls[0][1];
-    expect(e.kind).toBe(PAGES_KINDS.document);
+    expect(e.kind).toBe(PAGES_KINDS.richDocument);
     expect(e.tags).toEqual([["d", "doc123"]]);
     expect(e.tags.find((t: string[]) => t[0] === "title")).toBeUndefined();
     expect(e.content).toBe("owner-enc");
     expect(e.pubkey).toBe(OWNER);
+  });
+
+  it("encrypts the versioned ProseMirror envelope, not Markdown", async () => {
+    await savePage({ content: "# My Doc\n\nsome **bold**" });
+    const plaintext = (nip44SelfEncrypt as any).mock.calls[0][1];
+    const payload = JSON.parse(plaintext);
+    expect(payload.format).toBe("prosemirror-json");
+    expect(payload.version).toBe(1);
+    expect(payload.doc.content[0]).toMatchObject({ type: "heading", attrs: { level: 1 } });
+    expect(payload.doc.content[1].content[1]).toEqual({
+      type: "text",
+      text: "bold",
+      marks: [{ type: "bold" }],
+    });
   });
 
   it("derives the title from the first markdown line", async () => {
@@ -140,15 +154,23 @@ describe("fetchMyPages", () => {
 
 describe("fetchPage", () => {
   it("decrypts a shared doc with the supplied viewKey", async () => {
-    (nostrRuntime.fetchOne as any).mockResolvedValue({
-      id: "h",
-      pubkey: OWNER,
-      kind: PAGES_KINDS.document,
-      created_at: 1,
-      sig: "s",
-      content: "ct",
-      tags: [["d", "d9"]],
-    });
+    (nostrRuntime.querySync as any).mockImplementation((_r: unknown, f: any) =>
+      Promise.resolve(
+        f.kinds?.includes(PAGES_KINDS.document)
+          ? [
+              {
+                id: "h",
+                pubkey: OWNER,
+                kind: PAGES_KINDS.document,
+                created_at: 1,
+                sig: "s",
+                content: "ct",
+                tags: [["d", "d9"]],
+              },
+            ]
+          : [],
+      ),
+    );
     (nip44SelfDecrypt as any).mockResolvedValue("# Shared\n\nhi");
     const page = await fetchPage(OWNER, "d9", "33".repeat(32));
     expect(page?.title).toBe("Shared");
@@ -505,17 +527,19 @@ describe("deletePage — version e-tags", () => {
 
 describe("fetchPage — metadata viewKey fallback", () => {
   it("decrypts with the doc-metadata viewKey when self-decrypt fails", async () => {
-    (nostrRuntime.fetchOne as any).mockResolvedValue({
-      id: "h",
-      pubkey: "ffff",
-      kind: PAGES_KINDS.document,
-      created_at: 1,
-      sig: "s",
-      content: "ct-doc",
-      tags: [["d", "d9"]],
-    });
     routeQuerySync({
       metadata: () => [metaEvent(`${PAGES_KINDS.document}:ffff:d9`, "ct-meta")],
+      docs: [
+        {
+          id: "h",
+          pubkey: "ffff",
+          kind: PAGES_KINDS.document,
+          created_at: 1,
+          sig: "s",
+          content: "ct-doc",
+          tags: [["d", "d9"]],
+        },
+      ],
     });
     (nip44SelfDecrypt as any).mockImplementation((signer: unknown, ct: string) => {
       if (ct === "ct-meta") return Promise.resolve(JSON.stringify({ viewKey: "11".repeat(32) }));
@@ -607,5 +631,147 @@ describe("v2 group sharing", () => {
     expect(page?.pubkey).toBe("ed");
     expect(page?.content).toBe("# Editor\n\nnewer");
     expect(page?.title).toBe("Editor");
+  });
+});
+
+describe("rich documents (kind 33458)", () => {
+  const richEnvelope = (doc: unknown) => JSON.stringify({ format: "prosemirror-json", version: 1, doc });
+  const header = {
+    type: "pageHeader",
+    attrs: { section: 0, variant: "default" },
+    content: [{ type: "paragraph", content: [{ type: "text", text: "ACME" }] }],
+  };
+  const body = {
+    type: "doc",
+    content: [
+      header,
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Plan" }] },
+      { type: "paragraph", content: [{ type: "text", text: "old body" }] },
+    ],
+  };
+  const docEvent = (kind: number, d: string, content: string, createdAt = 100, pubkey = OWNER): Event => ({
+    id: `${kind}-${d}-${createdAt}`,
+    pubkey,
+    kind,
+    created_at: createdAt,
+    sig: "s",
+    content,
+    tags: [["d", d]],
+  });
+  /** Decrypt by ciphertext: rich docs, legacy docs and metadata in one table. */
+  const decryptTable = (table: Record<string, string>) =>
+    (nip44SelfDecrypt as any).mockImplementation((_s: unknown, ct: string) =>
+      ct in table ? Promise.resolve(table[ct]) : Promise.reject(new Error("not ours")),
+    );
+  const published = () => (nostrRuntime.publish as any).mock.calls.map((c: any[]) => c[1]);
+  const encryptedPlaintexts = () => (nip44SelfEncrypt as any).mock.calls.map((c: any[]) => c[1] as string);
+
+  it("fetchPage returns the ProseMirror body and its Markdown projection", async () => {
+    routeQuerySync({ docs: [docEvent(PAGES_KINDS.richDocument, "r1", "ct-rich")] });
+    decryptTable({ "ct-rich": richEnvelope(body) });
+    const page = await fetchPage(OWNER, "r1");
+    expect(page).toMatchObject({
+      kind: PAGES_KINDS.richDocument,
+      address: `${PAGES_KINDS.richDocument}:${OWNER}:r1`,
+      title: "Plan",
+      content: "# Plan\n\nold body",
+      doc: body,
+      isEncrypted: false,
+    });
+  });
+
+  it("fetchPage prefers an upgraded rich copy over the legacy page at the same d-tag", async () => {
+    routeQuerySync({
+      docs: [docEvent(PAGES_KINDS.document, "u1", "ct-legacy", 500), docEvent(PAGES_KINDS.richDocument, "u1", "ct-rich", 100)],
+    });
+    decryptTable({ "ct-legacy": "# Old", "ct-rich": richEnvelope(body) });
+    const page = await fetchPage(OWNER, "u1");
+    expect(page?.kind).toBe(PAGES_KINDS.richDocument);
+    expect(page?.title).toBe("Plan");
+  });
+
+  it("fetchMyPages lists both kinds and hides a legacy page once its rich copy exists", async () => {
+    routeQuerySync({
+      docs: [
+        docEvent(PAGES_KINDS.document, "u1", "ct-legacy"),
+        docEvent(PAGES_KINDS.richDocument, "u1", "ct-rich"),
+        docEvent(PAGES_KINDS.document, "old", "ct-old"),
+      ],
+    });
+    decryptTable({ "ct-legacy": "# Stale", "ct-rich": richEnvelope(body), "ct-old": "# Still legacy" });
+    const list = await fetchMyPages();
+    expect(list.map((p) => [p.address, p.title]).sort()).toEqual([
+      [`${PAGES_KINDS.document}:${OWNER}:old`, "Still legacy"],
+      [`${PAGES_KINDS.richDocument}:${OWNER}:u1`, "Plan"],
+    ]);
+  });
+
+  it("updating a rich doc keeps its kind, bumps created_at and keeps its header band", async () => {
+    const future = Math.floor(Date.now() / 1000) + 60;
+    routeQuerySync({ docs: [docEvent(PAGES_KINDS.richDocument, "r1", "ct-rich", future)] });
+    decryptTable({ "ct-rich": richEnvelope(body) });
+    const page = await savePage({ existingId: "r1", content: "# Plan\n\nnew **body**" });
+
+    const [event] = published();
+    expect(event.kind).toBe(PAGES_KINDS.richDocument);
+    expect(event.created_at).toBe(future + 1);
+    const saved = JSON.parse(encryptedPlaintexts()[0]);
+    expect(saved.doc.content[0]).toEqual(header);
+    expect(saved.doc.content[2].content[1]).toEqual({ type: "text", text: "body", marks: [{ type: "bold" }] });
+    expect(page.content).toBe("# Plan\n\nnew **body**");
+  });
+
+  it("upgrades a personal legacy page on save: rich event, metadata moved, legacy deleted", async () => {
+    const legacy = `${PAGES_KINDS.document}:${OWNER}:l1`;
+    const rich = `${PAGES_KINDS.richDocument}:${OWNER}:l1`;
+    routeQuerySync({
+      docs: [docEvent(PAGES_KINDS.document, "l1", "ct-legacy")],
+      metadata: (d) => (d?.includes(legacy) ? [metaEvent(legacy, "ct-meta")] : []),
+    });
+    decryptTable({ "ct-legacy": "# Notes", "ct-meta": JSON.stringify({ tags: ["work"], title: "Renamed" }) });
+
+    const page = await savePage({ existingId: "l1", content: "# Notes\n\nupgraded" });
+
+    expect(page.address).toBe(rich);
+    const events = published();
+    expect(events[0].kind).toBe(PAGES_KINDS.richDocument);
+    const metaWrite = events.find((e: Event) => e.kind === PAGES_KINDS.docMetadata);
+    expect(metaWrite.tags).toEqual([["d", rich]]);
+    expect(encryptedPlaintexts()).toContain(JSON.stringify({ tags: ["work"], title: "Renamed" }));
+    const deletion = events.find((e: Event) => e.kind === 5);
+    expect(deletion.tags).toContainEqual(["a", legacy]);
+    expect(deletion.tags).toContainEqual(["k", String(PAGES_KINDS.document)]);
+  });
+
+  it("keeps a shared legacy page on the legacy kind so links keep working", async () => {
+    const legacy = `${PAGES_KINDS.document}:${OWNER}:s1`;
+    routeQuerySync({
+      docs: [docEvent(PAGES_KINDS.document, "s1", "ct-legacy")],
+      metadata: (d) => (d?.includes(legacy) ? [metaEvent(legacy, "ct-meta")] : []),
+    });
+    decryptTable({ "ct-legacy": "# Shared", "ct-meta": JSON.stringify({ viewKey: "55".repeat(32), tags: [] }) });
+
+    await savePage({ existingId: "s1", content: "# Shared\n\nedit" });
+
+    const events = published();
+    expect(events).toHaveLength(1);
+    expect(events[0].kind).toBe(PAGES_KINDS.document);
+    expect(encryptedPlaintexts()[0]).toBe("# Shared\n\nedit");
+  });
+
+  it("a first-time editor of a shared legacy doc writes the doc's kind, not a new rich event", async () => {
+    const VK = "66".repeat(32);
+    routeQuerySync({ docs: [docEvent(PAGES_KINDS.document, "g1", "ct-group", 100, "ffff")] });
+    (nip44SelfDecrypt as any).mockResolvedValue("# Group doc");
+    await savePage({ existingId: "g1", content: "# Group doc\n\nmine", viewKey: VK });
+    const [event] = published();
+    expect(event.kind).toBe(PAGES_KINDS.document);
+    expect(event.tags).toEqual([["d", "g1"], ["a", collabRoom(VK)]]);
+  });
+
+  it("deletePage tags the kind-5 with the document's own kind", async () => {
+    await deletePage(`${PAGES_KINDS.richDocument}:${OWNER}:r1`);
+    const deletion = published()[0];
+    expect(deletion.tags).toContainEqual(["k", String(PAGES_KINDS.richDocument)]);
   });
 });

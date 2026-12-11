@@ -5,6 +5,7 @@ import { kanbanTools } from "./kanban";
 import { mailTools } from "./mail";
 import { pagesTools } from "./pages";
 import { pollsTools } from "./polls";
+import { sheetsTools } from "./sheets";
 import type { ToolDef, ToolEntry, ToolModule } from "./types";
 import { withStrictArgs } from "./validate";
 
@@ -27,6 +28,7 @@ export const toolRegistry: ToolEntry[] = [
   ...tag(driveTools, "drive"),
   ...tag(mailTools, "mail"),
   ...tag(kanbanTools, "kanban"),
+  ...tag(sheetsTools, "sheets"),
 ].map(withStrictArgs);
 
 export type { ToolDef, ToolEntry, ToolCtx, ToolModule } from "./types";

@@ -108,7 +108,7 @@ describe("buildServer", () => {
     expect(count(rw)).toBeGreaterThan(count(ro));
   });
 
-  it("registers all 83 tools with writes enabled", () => {
-    expect(count(buildServer({ allowWrites: true }))).toBe(83);
+  it("registers all 95 tools with writes enabled", () => {
+    expect(count(buildServer({ allowWrites: true }))).toBe(95);
   });
 });

@@ -1,7 +1,7 @@
 # @formstr/mcp
 
 A standalone [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server that
-exposes the **Formstr** super-app (forms, calendar, pages, drive, polls, kanban boards, Mailstr
+exposes the **Formstr** super-app (forms, calendar, pages, drive, polls, kanban boards, spreadsheets, Mailstr
 email) to any MCP host — Claude Code/Desktop, Cursor, and others. It builds on `@formstr/agent`
 (the shared service layer + tool registry) and `@formstr/core` (Nostr primitives), and talks to
 Nostr relays directly. Transport: **stdio**. Source is canonical on ngit (Nostr Git) — browse it
@@ -272,6 +272,20 @@ publishes a roster of editors, and live edits merge over Nostr via Yjs.
 > `edit_page_collab` writes by default (`save:false` to skip). The AI writes as the
 > configured account identity. Typical flow: `list_shared_pages` → `open_page_collab` →
 > `edit_page_collab` → `close_page_collab`.
+
+## Sheets tools
+
+Spreadsheets from [sheets.formstr.app](https://sheets.formstr.app), end-to-end encrypted: cells live on the user's
+Blossom servers, relays only hold small encrypted pointers. Sheets are collaborative: everyone with edit access
+writes their own version and edits are merged cell by cell, so the agent and people editing at the same time all
+keep their changes.
+
+- `list_sheets` / `get_sheet` / `read_sheet` — your sheets (owned and shared with you), their tabs and used ranges,
+  and cell values, formulas and displayed text for a range.
+- `create_sheet`, `update_sheet_cells`, `write_sheet_rows`, `append_sheet_rows`, `add_sheet_tab` — writes;
+  formulas are recalculated with the app's engine. Gated (`confirm: true`).
+- `share_sheet`, `revoke_sheet_access`, `get_sheet_link`, `delete_sheet` — access. Removing someone moves the
+  sheet to new keys, so they can read nothing written after. Gated.
 
 ## Mail tools
 

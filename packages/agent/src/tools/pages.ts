@@ -48,14 +48,20 @@ function buildPagesTools(): ToolDef[] {
   server.registerTool(
     "get_page",
     {
-      description: "Fetch + decrypt one document by author pubkey and docId (d-tag).",
+      description:
+        "Fetch + decrypt one document by author pubkey and docId (d-tag). Content is returned as Markdown; rich documents (kind 33458) are converted from their ProseMirror body.",
       inputSchema: { pubkey: z.string(), docId: z.string(), viewKey: z.string().optional() },
     },
     async ({ pubkey, docId, viewKey }: { pubkey: string; docId: string; viewKey?: string }) => {
       const page = await pages.fetchPage(pubkey, docId, viewKey);
       if (!page) return ok("Page not found.", { page: null });
       return ok(`Page "${page.title}".`, {
-        page: { address: page.address, title: page.title, content: page.content },
+        page: {
+          address: page.address,
+          kind: page.kind,
+          title: page.title,
+          content: page.content,
+        },
       });
     },
   );
@@ -116,7 +122,8 @@ function buildPagesTools(): ToolDef[] {
   server.registerTool(
     "create_page",
     {
-      description: "Create an encrypted document/page (Markdown).",
+      description:
+        "Create an encrypted document/page from Markdown. Stored as a rich document (kind 33458).",
       inputSchema: { title: z.string(), content: z.string() },
     },
     async ({ title, content }: { title: string; content: string }) => {
@@ -161,7 +168,7 @@ function buildPagesTools(): ToolDef[] {
     async ({ address, viewKey }: { address: string; viewKey: string }) => {
       const ref = pagesSharedDoc.parseRootAddress(address);
       if (!ref) return fail(`Not a valid document address: ${address}`, "BAD_INPUT");
-      const roster = await pages.fetchRoster(ref.owner, ref.d, viewKey);
+      const roster = await pages.fetchRoster(ref.owner, ref.d, viewKey, ref.kind);
       if (!roster) {
         return ok("No v2 roster — this is a single-author or legacy document.", {
           address,
@@ -189,11 +196,13 @@ function buildPagesTools(): ToolDef[] {
     async ({ address, viewKey }: { address: string; viewKey: string }) => {
       const ref = pagesSharedDoc.parseRootAddress(address);
       if (!ref) return fail(`Not a valid document address: ${address}`, "BAD_INPUT");
-      const doc = await pages.fetchPage(ref.owner, ref.d, viewKey).catch(() => null);
+      const doc = await pages.fetchPage(ref.owner, ref.d, viewKey, ref.kind).catch(() => null);
+      const readable = doc && !doc.isEncrypted ? doc : null;
       const session = await pagesCollab.openCollabSession({
         address,
         viewKey,
-        ...(doc && !doc.isEncrypted ? { seedMarkdown: doc.content } : {}),
+        ...(readable?.doc ? { seedDoc: readable.doc } : readable ? { seedMarkdown: readable.content } : {}),
+        ...(readable?.storage ? { storage: readable.storage } : {}),
       });
       return ok(`Collaboration session open on ${address}.`, {
         sessionId: session.id,
@@ -243,7 +252,7 @@ function buildPagesTools(): ToolDef[] {
     "update_page",
     {
       description:
-        "Update an existing document, replacing its content. Pass its docId (d-tag) and the new Markdown. Requires confirm:true.",
+        "Update an existing document, replacing its content. Pass its docId (d-tag) and the new Markdown. Rich documents keep their headers, footers and imported Word content; a personal legacy Markdown page is upgraded to a rich document. Requires confirm:true.",
       inputSchema: {
         docId: z.string(),
         content: z.string(),
@@ -444,7 +453,7 @@ function buildPagesTools(): ToolDef[] {
     "edit_page_collab",
     {
       description:
-        "Write Markdown into an open live collaboration session (append or replace), merging via Yjs so humans see it live, and save a durable Markdown snapshot. Requires confirm:true.",
+        "Write Markdown into an open live collaboration session (append or replace), merging via Yjs so humans see it live, and save a durable snapshot in the document's own format. Requires confirm:true.",
       inputSchema: {
         sessionId: z.string(),
         content: z.string(),

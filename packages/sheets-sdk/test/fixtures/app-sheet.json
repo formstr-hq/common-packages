@@ -1,0 +1,216 @@
+{
+ "note": "Written by the Formstr Sheets app's own buildSheetEvent (budget template). Regenerate from the app repo if its format changes.",
+ "event": {
+  "kind": 33460,
+  "created_at": 1765300000,
+  "tags": [
+   [
+    "d",
+    "appfixture01"
+   ],
+   [
+    "t",
+    "formstr-sheet"
+   ],
+   [
+    "client",
+    "formstr-sheets"
+   ],
+   [
+    "encrypted",
+    "nip44"
+   ],
+   [
+    "v",
+    "2"
+   ],
+   [
+    "storage",
+    "blossom"
+   ]
+  ],
+  "content": "AszaSiWRXAbWS/XBYAT66ovI8gkoDkjEUjzMug5Z4gx+RPIMaW8QAEk+T05gHLGBT+Q2oz9MAnPSekuD3Hx8ynJmDcIRIJxnCqz7DJkX8O8qNq0pTdGelAgm4nfNfwMjTpV5+GL1awRgGV7XTktPOdAmXg9kJKLfxExorEy2/KyLcCJWjQitXbT7QrI5PtpqeLJKd5SqFceQ8GFiQGgfn+CNEmOwjFqqGisFGXQg0m+6hCczRhBqRP2rM0V2ccWS2VqrjkqOXTmz9qMdMPzsI0l8DYdQvUKZyCwW8qdls4ocQxKo9FAuDQVlAs0c6B6M9YYpLzIVHnQT3Rb3plxXmWw1Zqd5LvdHmJVQ1WbcwRFYnGUyIuA3Nedwiwryq2iglGZW1torIv5ic8Qh+030lHTelNXeEpeWugIyY50leJp+mgeIfLOobdYtWXZzWm8JubYTh6s1K/WDuXyyzJYSE4fSOZusWdCVpvclAlvnKxcIvm6tL8DEoW8A/QM/Uzy4vVyxisvjrkU/qnjVwPfQVd975vufDLj+ZgciCDhSZN1DjkR01OxsAuiTLb9RQA0u8SgrEO1RokJOGKRe0IoeMzH70VYD5AfqGD05AiPEIYnA7mpWR3syicPpzuBlghDHJQ4OAJ17ZvTnQrr8PlqgJ0WmnHtx8y/Pa/9aPTw5GZnzRrZTtQHBt6Ry4IWredoNdoN0eIywdDirUobtZsFBcXYQ0tSV7AOnZpElSmCMbHDCjoKPPdK2e6zFxuilooKoHiobVLnzf7QAoy0t4PmBUbgfPIJ1rhqCI+KcXaf8H/ujCiaTrW/nTcvNuUHo6IA3HgBLttWPuSiGwVkEMg+gE68OMaS+7Us54dNbgobcXwgDzHdBtw1qhmvvzWWlF8t5rmN0ellblKVtpilP8dKSd8rWIuyL+TD4VLdGneEQrRrVuHNM+cHtyl1/0zH9Ti4+Cc8tmgbc1Bwelr6gTJ7peYZuz6vQfyEJK1/Z3BG9ymVQZacunOaeBaWw44bXWfKz99a8PhuhlSkwrqBdDCSAzp6wLflOa/q4QQwIHDAPCJbKS8Ft60nb1NuuFim1Q9uTedMPrCU+oklNrq5ir62gkR1DlA==",
+  "pubkey": "66f4b43bce676ced42a0280c165361756aee18ef4fa4e4d294fdd01cda4d6871",
+  "id": "30b17db2b75d01dd50b92d81d4341b4d624d0458c34f6406f9da79c459568dd7",
+  "sig": "9c229c370ba99faa5652495d604d17d86cd23a5eb8871e58e216d3304f9f2fe5785abe95a6a9cfb69de33e19a8d3d902aaded5c19a9329ccc4ff84d194a37fcf"
+ },
+ "viewKey": "410bd1562c0ea6a5f6784ad006c25c2d7f84de039fedf3e8753cc38985e1cfd9",
+ "blobs": {
+  "dabd30c04fbc83941a3ceb5a675c0d378017d476285dacfa77db07250401b307": "hAV2OK9Nm+nt6H8TXotumjHfESs8NlZxKZWgTZTwCpUByQI8FLYb61MmzlNlY2ajxRdspM4hnmNY2TwY/OiL0BVHt1a0f7cCDmeB91HOv/14j+eLiUhBif6l4wwyWwlXnXjhhexW5BjP80bu+ZIeiXiXH1snVA0v6PfV59n6+nRtBPdcJ+BI7kDZ+SuprtSdLOeDkweI8gZtjKveXDONTkEd6nYiMPqp7vI2fppUp6ghKcifu5lJW3Jq37jwQ79E7W1S8JfC3oZp4TVqHfKeo36S4e1lAkAv28tRKGvPy2WYC0Cwl4qtPSDUIr0yIIJ7RlClicZCN2RGJNjRooGZ+pRG1FJJwtGiPA2I3vrvsg+pZR6ncFxslP6JNQTJSv844KcFYQ/rAV5NxQ7a/hPTq07gMF+2hh/P9R7sWuOa0MpsTD9kf9MoTmfLThbe59f5MmD+04aQuk7TS+dBoxw/2c+PieP/1l510H2P7DfK9eHoV17fo0qSk8Vbqp1KjPKsdgBdbbcVC1N34UCVxLPRpAAHq5M5KdveqAqsydhPwMZv05X9kJkOXQg8JVpVrh693ZNBwuAEdcbTRkEKNJinZ02qv9lvrHSI1+ks83blznxWMnwxeVgThQ2qsR0q6mzuouE7bEyWdVdYWfmiC/jKO81Ynneq1n4nzKkKxqIwNcs88/abavKXM0m/m4ES8facMykRU+LCxDRI+PodkhB7WsnT8wOaUOTh2KS44U4R5IZBlOmFwTVwhd30QHihIsIy3zcm9tUGsmBbfETACMhs/NkB0skFljjch8TeBOVjNKzBsylCDY2113eDDVc4+USo25yzoAmRA+dyXtQtgj3FxZlyIUAruVoXX4TXDatL+nBqe6v53qgAch9Ep8iWmHOTDByZyUzgC4B4sKYMTT/m6tNxGFzU0aYXqyUwrOE/VexTvt9kp1odBAyCiH9VWJRypWpq2+YnZThnRjH1J8AKQJcG9mETx4coPokhozY7WKDFlR3ueWOYOUN9hyfGFsmTNwcPK20JiTUJPluI42azVGYwvPTxYw6Ns2wyw4Ht7wBd2xlTxgs+TCOyz0YplkHm1Kw1ZrPje1/W4/5SQfa+Xg9AwGuMfH/oojmEwaaBbAkQ1Qv5UaunValMlqR0mv/57vZZHec3dLioZUgPy4DAubYWLomNms+iY8tDJC5bXuTT7pyVUcbVHoHoNPnZaQkQxj0NmbSnfV6rJa1uO2BxUwfzfd2sTiJ3a7ifDdZxfo/WtBfg1AfMay+Pn+wIlxxO5ZVE9mFGj09uL8Zosm8K/Fa9qsOkXUbVc2Yeyqc32GH3RrfMqmHC3HSf25Sk7IIJi7208ggdjJIkauEj2t0p1zfFUV+CcJ7dZLwbqiR51xOHpCwdvfHZBP1MXz2S2rmbRkbVMdRZGLE/ntGP49p4ocW4jAGS9IxvDuc3cnYtJqchkE3QywDSH6ule7g/Dg4MTDPqTTskUUL9rdSrKHG+c9AGgojNeU4kRszCpwMeaPoppbqOUIok9pi5vUEng0PbHl0dQ8nPryAbk4FAgy368MnIMOHqpdN90XixTYBoWWkhYkiMRcxRnjttw28JQA=="
+ },
+ "expected": [
+  {
+   "name": "Budget",
+   "cells": {
+    "0:0": {
+     "value": "Launch budget",
+     "formula": null
+    },
+    "2:0": {
+     "value": "Category",
+     "formula": null
+    },
+    "2:1": {
+     "value": "Planned",
+     "formula": null
+    },
+    "2:2": {
+     "value": "Actual",
+     "formula": null
+    },
+    "2:3": {
+     "value": "Remaining",
+     "formula": null
+    },
+    "2:4": {
+     "value": "Used",
+     "formula": null
+    },
+    "3:0": {
+     "value": "Design",
+     "formula": null
+    },
+    "3:1": {
+     "value": 4200,
+     "formula": null
+    },
+    "3:2": {
+     "value": 3800,
+     "formula": null
+    },
+    "3:3": {
+     "value": 400,
+     "formula": "=B4-C4"
+    },
+    "3:4": {
+     "value": 0.9047619047619048,
+     "formula": "=IF(B4=0,0,C4/B4)"
+    },
+    "4:0": {
+     "value": "Engineering",
+     "formula": null
+    },
+    "4:1": {
+     "value": 12800,
+     "formula": null
+    },
+    "4:2": {
+     "value": 11950,
+     "formula": null
+    },
+    "4:3": {
+     "value": 850,
+     "formula": "=B5-C5"
+    },
+    "4:4": {
+     "value": 0.93359375,
+     "formula": "=IF(B5=0,0,C5/B5)"
+    },
+    "5:0": {
+     "value": "Hosting",
+     "formula": null
+    },
+    "5:1": {
+     "value": 1800,
+     "formula": null
+    },
+    "5:2": {
+     "value": 1540,
+     "formula": null
+    },
+    "5:3": {
+     "value": 260,
+     "formula": "=B6-C6"
+    },
+    "5:4": {
+     "value": 0.8555555555555555,
+     "formula": "=IF(B6=0,0,C6/B6)"
+    },
+    "6:0": {
+     "value": "Marketing",
+     "formula": null
+    },
+    "6:1": {
+     "value": 3200,
+     "formula": null
+    },
+    "6:2": {
+     "value": 2680,
+     "formula": null
+    },
+    "6:3": {
+     "value": 520,
+     "formula": "=B7-C7"
+    },
+    "6:4": {
+     "value": 0.8375,
+     "formula": "=IF(B7=0,0,C7/B7)"
+    },
+    "7:0": {
+     "value": "Tools",
+     "formula": null
+    },
+    "7:1": {
+     "value": 1600,
+     "formula": null
+    },
+    "7:2": {
+     "value": 1600,
+     "formula": null
+    },
+    "7:3": {
+     "value": 0,
+     "formula": "=B8-C8"
+    },
+    "7:4": {
+     "value": 1,
+     "formula": "=IF(B8=0,0,C8/B8)"
+    },
+    "8:0": {
+     "value": "Buffer",
+     "formula": null
+    },
+    "8:1": {
+     "value": 900,
+     "formula": null
+    },
+    "8:2": {
+     "value": 0,
+     "formula": null
+    },
+    "8:3": {
+     "value": 900,
+     "formula": "=B9-C9"
+    },
+    "8:4": {
+     "value": 0,
+     "formula": "=IF(B9=0,0,C9/B9)"
+    },
+    "9:0": {
+     "value": "Total",
+     "formula": null
+    },
+    "9:1": {
+     "value": 24500,
+     "formula": "=SUM(B4:B9)"
+    },
+    "9:2": {
+     "value": 21570,
+     "formula": "=SUM(C4:C9)"
+    },
+    "9:3": {
+     "value": 2930,
+     "formula": "=SUM(D4:D9)"
+    },
+    "9:4": {
+     "value": 0.8804081632653061,
+     "formula": "=IF(B10=0,0,C10/B10)"
+    },
+    "11:0": {
+     "value": "Tip: change Actual and watch Remaining + Used recalculate.",
+     "formula": null
+    }
+   }
+  }
+ ]
+}

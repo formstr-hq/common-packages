@@ -6,10 +6,24 @@ import type { ToolResult } from "../result";
 export interface ToolCtx {
   /** When false, the stdio MCP does not register `write` tools. The app sets true. */
   allowWrites: boolean;
+  /** When set, only register tools from these modules. Omit for every module. */
+  modules?: readonly ToolModule[];
 }
 
-/** The module a tool belongs to. Hosts use it to expose a subset of the registry. */
-export type ToolModule = "forms" | "calendar" | "pages" | "polls" | "drive" | "mail" | "kanban" | "sheets";
+/** Every module a tool can belong to. Hosts use it to expose a subset of the registry. */
+export const TOOL_MODULES = [
+  "forms",
+  "calendar",
+  "pages",
+  "polls",
+  "drive",
+  "mail",
+  "kanban",
+  "sheets",
+] as const;
+
+/** The module a tool belongs to. */
+export type ToolModule = (typeof TOOL_MODULES)[number];
 
 /** A tool as its own module file declares it, before the registry stamps `module`. */
 export interface ToolDef {

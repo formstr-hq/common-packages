@@ -1,5 +1,11 @@
 import { defaultNostrRuntime, signerManager, signerPool } from "@formstr/core";
-import { type ActiveSigner, type Signer, type StoredAccount } from "@formstr/signer";
+import {
+  encryptSecretKey,
+  type ActiveSigner,
+  type Signer,
+  type StoredAccount,
+} from "@formstr/signer";
+import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import WsWebSocket from "ws";
 
@@ -260,5 +266,58 @@ describe("bootstrap — ncryptsec passphrase handling", () => {
     await expect(bootstrap({}, depsFor(signer))).rejects.toThrow(
       /FORMSTR_MCP_NCRYPTSEC_PASSPHRASE/,
     );
+  });
+});
+
+describe("bootstrap — unattended env ncryptsec", () => {
+  afterEach(() => {
+    delete process.env.FORMSTR_MCP_NCRYPTSEC;
+    delete process.env.FORMSTR_MCP_NCRYPTSEC_PASSPHRASE;
+  });
+
+  it("signs in from FORMSTR_MCP_NCRYPTSEC in memory without building the keystore signer", async () => {
+    const secretKey = generateSecretKey();
+    const pubkey = getPublicKey(secretKey);
+    process.env.FORMSTR_MCP_NCRYPTSEC = encryptSecretKey(secretKey, "env-pw");
+    process.env.FORMSTR_MCP_NCRYPTSEC_PASSPHRASE = "env-pw";
+    const buildSigner = vi.fn(async () => {
+      throw new Error("keystore signer must not be built");
+    });
+
+    const account = await bootstrap({}, { buildSigner });
+
+    expect(buildSigner).not.toHaveBeenCalled();
+    expect(account.pubkey).toBe(pubkey);
+    expect(account.npub).toBe(nip19.npubEncode(pubkey));
+    expect(account.method).toBe("ncryptsec");
+    expect(setActiveSpy).toHaveBeenCalledTimes(1);
+    expect(setActiveSpy.mock.calls[0][1]).toBe("local");
+    expect(setActiveSpy.mock.calls[0][2]).toBe(pubkey);
+  });
+
+  it("requires FORMSTR_MCP_NCRYPTSEC_PASSPHRASE when there is no terminal", async () => {
+    process.env.FORMSTR_MCP_NCRYPTSEC = encryptSecretKey(generateSecretKey(), "env-pw");
+    const buildSigner = vi.fn(async () => {
+      throw new Error("keystore signer must not be built");
+    });
+    await expect(bootstrap({}, { buildSigner })).rejects.toThrow(/FORMSTR_MCP_NCRYPTSEC_PASSPHRASE/);
+    expect(buildSigner).not.toHaveBeenCalled();
+  });
+
+  it("prompts on an interactive run when the env passphrase is wrong", async () => {
+    const secretKey = generateSecretKey();
+    process.env.FORMSTR_MCP_NCRYPTSEC = encryptSecretKey(secretKey, "right");
+    process.env.FORMSTR_MCP_NCRYPTSEC_PASSPHRASE = "wrong";
+    const promptPassphrase = vi.fn(async () => "right");
+    const account = await bootstrap({}, { promptPassphrase });
+    expect(account.pubkey).toBe(getPublicKey(secretKey));
+    expect(promptPassphrase).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a plain nsec in FORMSTR_MCP_NCRYPTSEC", async () => {
+    const nsec = nip19.nsecEncode(generateSecretKey());
+    process.env.FORMSTR_MCP_NCRYPTSEC = nsec;
+    process.env.FORMSTR_MCP_NCRYPTSEC_PASSPHRASE = "pw";
+    await expect(bootstrap({}, {})).rejects.toThrow(/ncryptsec1|Plain secret keys/i);
   });
 });

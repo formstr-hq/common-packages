@@ -4,9 +4,9 @@ import { GATED_TOOLS } from "../src/safety";
 import { toolRegistry } from "../src/tools";
 
 describe("toolRegistry", () => {
-  it("exposes all 95 tools with unique names", () => {
-    expect(toolRegistry).toHaveLength(95);
-    expect(new Set(toolRegistry.map((t) => t.name)).size).toBe(95);
+  it("exposes all 97 tools with unique names", () => {
+    expect(toolRegistry).toHaveLength(97);
+    expect(new Set(toolRegistry.map((t) => t.name)).size).toBe(97);
   });
 
   it("every entry has a description and inputSchema", () => {

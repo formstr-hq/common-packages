@@ -28,8 +28,17 @@ import { bytesToHex, hexToBytes } from "./viewKey";
 /** Keep inline while the serialized envelope is comfortably below relay caps. */
 export const INLINE_ENVELOPE_LIMIT = 72_000;
 
-/** The app's default when the user has no Blossom server list. */
-export const DEFAULT_PAGES_BLOSSOM_SERVERS = ["https://blossom.primal.net"];
+/**
+ * Default Blossom servers for chunked page bodies. Multiple servers are tried
+ * in parallel: blossom.primal.net rejects generic binary ciphertext with HTTP
+ * 415, so a server that accepts octet-stream uploads (nostr.download) is
+ * included first.
+ */
+export const DEFAULT_PAGES_BLOSSOM_SERVERS = [
+  "https://nostr.download",
+  "https://blossom.primal.net",
+  "https://blossom.oxtr.dev",
+];
 
 const CHUNK_MIN = 16 * 1024;
 const CHUNK_MAX = 256 * 1024;
@@ -132,18 +141,29 @@ async function uploadEncryptedBytes(
     authSecret,
   );
 
-  const results = await Promise.allSettled(
-    servers.map((server) =>
-      new BlossomClient(server.replace(/\/$/, "")).upload(encrypted, auth, "application/octet-stream"),
-    ),
-  );
-  const uploaded = results.find((r) => r.status === "fulfilled");
-  if (!uploaded || uploaded.status !== "fulfilled") {
-    const errors = results.map((r) => (r.status === "rejected" ? String(r.reason) : "")).join("\n");
-    throw new Error(`All blossom uploads failed:\n${errors}`);
+  const errors: string[] = [];
+  const attempts = servers.map(async (server) => {
+    try {
+      return await new BlossomClient(server.replace(/\/$/, "")).upload(
+        encrypted,
+        auth,
+        "application/octet-stream",
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      errors.push(`${server}: ${message}`);
+      throw err;
+    }
+  });
+  let uploaded;
+  try {
+    // Return as soon as one server accepts; don't wait for a slow/failing one.
+    uploaded = await Promise.any(attempts);
+  } catch {
+    throw new Error(`All blossom uploads failed:\n${errors.join("\n")}`);
   }
   return {
-    src: uploaded.value.url,
+    src: uploaded.url,
     decryptionKey,
     decryptionNonce,
     x,

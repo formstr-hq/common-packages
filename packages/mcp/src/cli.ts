@@ -1,3 +1,5 @@
+import { TOOL_MODULES, type ToolModule } from "@formstr/agent";
+
 export type Command =
   | "run"
   | "login"
@@ -14,6 +16,8 @@ export interface Cli {
   allowWrites: boolean;
   /** Pubkey selecting which stored identity to use (defaults to the active account). */
   account?: string;
+  /** Restrict the server to these tool modules (e.g. `--modules pages`). */
+  modules?: ToolModule[];
   /** First positional argument after the subcommand (e.g. the account for `switch`). */
   target?: string;
 }
@@ -47,6 +51,7 @@ export function parseCli(argv: string[]): Cli {
 
   let relays: string[] | undefined;
   let account: string | undefined;
+  let modules: ToolModule[] | undefined;
   let target: string | undefined;
   let allowWrites = false;
 
@@ -55,10 +60,20 @@ export function parseCli(argv: string[]): Cli {
     if (arg === "--relays") relays = splitRelays(rest[++i]);
     else if (arg === "--allow-writes") allowWrites = true;
     else if (arg === "--account") account = rest[++i];
-    else if (!arg.startsWith("-") && target === undefined) target = arg;
+    else if (arg === "--modules") {
+      const value = rest[++i];
+      if (value === undefined || value.startsWith("-")) {
+        throw new Error(
+          "--modules requires a comma-separated list of modules (e.g. --modules pages).",
+        );
+      }
+      modules = splitModules(value);
+    } else if (arg.startsWith("--modules=")) {
+      modules = splitModules(arg.slice("--modules=".length));
+    } else if (!arg.startsWith("-") && target === undefined) target = arg;
   }
 
-  return { command, relays, allowWrites, account, target };
+  return { command, relays, allowWrites, account, modules, target };
 }
 
 /**
@@ -69,6 +84,35 @@ export function parseCli(argv: string[]): Cli {
 export function formatFatal(err: unknown, debug = false): string {
   if (err instanceof Error) return debug && err.stack ? err.stack : err.message;
   return String(err);
+}
+
+/** Parse + validate a comma-separated `--modules` list. Never falls back to all modules. */
+export function splitModules(value: string | undefined): ToolModule[] {
+  if (value === undefined || !value.trim()) {
+    throw new Error(
+      "--modules requires at least one module (e.g. --modules pages). " +
+        `Valid modules: ${TOOL_MODULES.join(", ")}.`,
+    );
+  }
+  const parts = value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!parts.length) {
+    throw new Error(
+      "--modules requires at least one module (e.g. --modules pages). " +
+        `Valid modules: ${TOOL_MODULES.join(", ")}.`,
+    );
+  }
+  const allowed = new Set<string>(TOOL_MODULES);
+  const unknown = parts.filter((p) => !allowed.has(p));
+  if (unknown.length) {
+    throw new Error(
+      `Unknown module${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. ` +
+        `Valid modules: ${TOOL_MODULES.join(", ")}.`,
+    );
+  }
+  return [...new Set(parts)] as ToolModule[];
 }
 
 export function splitRelays(value: string | undefined): string[] | undefined {
@@ -102,10 +146,13 @@ export function helpText(): string {
     "                         Note: create/import tools (create_form, create_calendar_event, …)",
     "                         are ALWAYS enabled and publish to relays even without this flag.",
     "  --account <npub|hex>   Boot a specific account instead of the active one.",
+    "  --modules <a,b,…>      Register only these tool modules (e.g. --modules pages).",
     "  --relays <a,b,…>       Override relays (comma-separated).",
     "",
     "Env:",
-    "  FORMSTR_MCP_NCRYPTSEC_PASSPHRASE   Unlock the active ncryptsec account at boot.",
+    "  FORMSTR_MCP_NCRYPTSEC              Encrypted (ncryptsec) key to sign in with from memory,",
+    "                                     without touching the keystore (needs the passphrase below).",
+    "  FORMSTR_MCP_NCRYPTSEC_PASSPHRASE   Unlock the active / env ncryptsec account at boot.",
     "  FORMSTR_MCP_PASSPHRASE             Encrypt the keystore file (keychain-less hosts).",
     "",
     "Setting the passphrase in your MCP host config:",

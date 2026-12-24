@@ -4,6 +4,8 @@ vi.mock("../src/services", () => ({
   pages: {
     fetchMyPages: vi.fn(),
     savePage: vi.fn(),
+    publishPage: vi.fn(),
+    readPage: vi.fn(),
     fetchPage: vi.fn(),
     deletePage: vi.fn(),
     sharePage: vi.fn(),
@@ -65,9 +67,11 @@ describe("pages tools", () => {
     for (const t of [
       "list_pages",
       "get_page",
+      "read_page",
       "list_shared_pages",
       "get_page_tags",
       "create_page",
+      "publish_page",
       "save_private_note",
       "set_page_tags",
     ]) {
@@ -110,6 +114,60 @@ describe("pages tools", () => {
     const res = await tools.get("create_page")!.handler({ title: "Notes", content: "Hi" });
     expect(pages.savePage).toHaveBeenCalledWith({ content: "# Notes\n\nHi" });
     expect(res.data.address).toBe("33457:pk:abc");
+  });
+
+  it("publish_page is always on, returns the link, and passes the address for updates", async () => {
+    (pages.publishPage as any).mockResolvedValue({
+      url: "https://pages.formstr.app/doc/naddr1#nkeys1",
+      address: "33458:pk:abc",
+      relays: ["wss://a", "wss://b"],
+    });
+    const { server, tools } = fakeServer();
+    registerPages(server, { allowWrites: false });
+    expect(tools.has("publish_page")).toBe(true);
+    const res = await tools
+      .get("publish_page")!
+      .handler({ title: "Notes", content: "Hi", address: "33458:pk:abc" });
+    expect(pages.publishPage).toHaveBeenCalledWith({
+      title: "Notes",
+      content: "Hi",
+      address: "33458:pk:abc",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.data).toEqual({
+      url: "https://pages.formstr.app/doc/naddr1#nkeys1",
+      address: "33458:pk:abc",
+      relays: ["wss://a", "wss://b"],
+    });
+    expect(res.text).toContain("https://pages.formstr.app/doc/naddr1#nkeys1");
+  });
+
+  it("publish_page returns an error result when fewer than two relays confirm", async () => {
+    (pages.publishPage as any).mockRejectedValue(new Error("only confirmed by 0 of 4 relays"));
+    const { server, tools } = fakeServer();
+    registerPages(server, { allowWrites: false });
+    const res = await tools.get("publish_page")!.handler({ title: "Notes", content: "Hi" });
+    expect(res.ok).toBe(false);
+    expect(res.text).toMatch(/confirmed/i);
+    expect(res.errorCode).toBe("PUBLISH_FAILED");
+  });
+
+  it("read_page opens a Pages link without writes", async () => {
+    (pages.readPage as any).mockResolvedValue({
+      address: "33458:owner:abc",
+      kind: 33458,
+      title: "Shared",
+      content: "# Shared\n\nhello",
+    });
+    const { server, tools } = fakeServer();
+    registerPages(server, { allowWrites: false });
+    const res = await tools
+      .get("read_page")!
+      .handler({ url: "https://pages.formstr.app/doc/naddr1#nkeys1" });
+    expect(pages.readPage).toHaveBeenCalledWith("https://pages.formstr.app/doc/naddr1#nkeys1");
+    expect(res.ok).toBe(true);
+    expect(res.data.page.title).toBe("Shared");
+    expect(res.data.page.content).toContain("hello");
   });
 
   it("get_page fetches by pubkey + docId (+ optional viewKey)", async () => {

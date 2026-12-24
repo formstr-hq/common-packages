@@ -266,9 +266,11 @@ publishes a roster of editors, and live edits merge over Nostr via Yjs.
 **Create (always on)**
 
 - `publish_page` — publish Markdown as a view-key-encrypted page and return its
-  `https://pages.formstr.app/doc/<naddr>#<nkeys>` link. Pass the returned `address` to update the
-  same page and keep the same key; it reads the page back from relays and returns an error
-  unless at least two relays have the new version. Not gated by `--allow-writes`.
+  `https://pages.formstr.app/doc/<naddr>#<nkeys>` link. Pass the returned `address` (or the full
+  link) to update the same page and keep the same key; it reads the page and key record back
+  from relays (with retries) and returns an error unless at least two relays have them. It never
+  mints a new key during an update, preserves a multi-writer editor roster, and is not gated by
+  `--allow-writes`. Long documents are chunked onto Blossom with fallback servers.
 - `create_page` / `save_private_note` — encrypted Markdown.
 - `set_page_tags` — set labels.
 

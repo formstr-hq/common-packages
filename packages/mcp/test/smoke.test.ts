@@ -69,6 +69,14 @@ describe("smoke: stdio handshake", () => {
     expect(names.has("list_forms")).toBe(false);
   }, 30_000);
 
+  it("--modules=pages (equals form) also registers only Pages tools", async () => {
+    const names = await toolNames(["--modules=pages", "--allow-writes"]);
+    expect(names.has("publish_page")).toBe(true);
+    expect(names.has("read_page")).toBe(true);
+    expect(names.has("list_mail")).toBe(false);
+    expect(names.has("list_forms")).toBe(false);
+  }, 30_000);
+
   it("--allow-writes exposes gated tools", async () => {
     const names = await toolNames(["--allow-writes"]);
     expect(names.has("delete_form")).toBe(true);

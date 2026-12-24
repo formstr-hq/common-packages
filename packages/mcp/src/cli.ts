@@ -60,8 +60,17 @@ export function parseCli(argv: string[]): Cli {
     if (arg === "--relays") relays = splitRelays(rest[++i]);
     else if (arg === "--allow-writes") allowWrites = true;
     else if (arg === "--account") account = rest[++i];
-    else if (arg === "--modules") modules = splitModules(rest[++i]);
-    else if (!arg.startsWith("-") && target === undefined) target = arg;
+    else if (arg === "--modules") {
+      const value = rest[++i];
+      if (value === undefined || value.startsWith("-")) {
+        throw new Error(
+          "--modules requires a comma-separated list of modules (e.g. --modules pages).",
+        );
+      }
+      modules = splitModules(value);
+    } else if (arg.startsWith("--modules=")) {
+      modules = splitModules(arg.slice("--modules=".length));
+    } else if (!arg.startsWith("-") && target === undefined) target = arg;
   }
 
   return { command, relays, allowWrites, account, modules, target };
@@ -77,14 +86,24 @@ export function formatFatal(err: unknown, debug = false): string {
   return String(err);
 }
 
-/** Parse + validate a comma-separated `--modules` list. */
-export function splitModules(value: string | undefined): ToolModule[] | undefined {
-  if (!value) return undefined;
+/** Parse + validate a comma-separated `--modules` list. Never falls back to all modules. */
+export function splitModules(value: string | undefined): ToolModule[] {
+  if (value === undefined || !value.trim()) {
+    throw new Error(
+      "--modules requires at least one module (e.g. --modules pages). " +
+        `Valid modules: ${TOOL_MODULES.join(", ")}.`,
+    );
+  }
   const parts = value
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  if (!parts.length) return undefined;
+  if (!parts.length) {
+    throw new Error(
+      "--modules requires at least one module (e.g. --modules pages). " +
+        `Valid modules: ${TOOL_MODULES.join(", ")}.`,
+    );
+  }
   const allowed = new Set<string>(TOOL_MODULES);
   const unknown = parts.filter((p) => !allowed.has(p));
   if (unknown.length) {

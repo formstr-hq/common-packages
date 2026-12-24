@@ -30,7 +30,13 @@ if (typeof (globalThis as { localStorage?: Storage }).localStorage === "undefine
   });
 }
 
-import { publishPage, readPage } from "../src/services/pages/service";
+import {
+  enableGroupSharing,
+  fetchRoster,
+  parsePageLink,
+  publishPage,
+  readPage,
+} from "../src/services/pages/service";
 
 const ALL_RELAYS = ["wss://one.test", "wss://two.test", "wss://three.test"];
 
@@ -49,6 +55,13 @@ function matchesFilter(event: Event, filter: Filter): boolean {
 /** In-memory per-relay event store with addressable replacement semantics. */
 class MemoryNetwork implements NostrRuntimeContract {
   readonly accept = new Set<string>(ALL_RELAYS);
+  /** Kinds dropped on publish (simulates every relay refusing that record). */
+  readonly refuseKinds = new Set<number>();
+  /** Hide metadata/key records from querySync (but keep them for subscribe read-back). */
+  hideMetadataFromQuery = false;
+  /** Hold back each relay's first subscription for these kinds (tests read-back retry). */
+  readonly holdBackKindOnce = new Set<number>();
+  private readonly heldBack = new Set<string>();
   private readonly relays = new Map<string, Event[]>();
 
   store(relay: string, event: Event): void {
@@ -85,12 +98,19 @@ class MemoryNetwork implements NostrRuntimeContract {
   }
 
   async publish(relays: string[], event: Event): Promise<void> {
+    if (this.refuseKinds.has(event.kind)) return;
     for (const relay of relays) {
       if (this.accept.has(relay)) this.store(relay, event);
     }
   }
 
   async querySync(relays: string[], filter: Filter): Promise<Event[]> {
+    if (
+      this.hideMetadataFromQuery &&
+      filter.kinds?.some((k) => k >= 30000 && k < 40000 && k !== 33458 && k !== 33457)
+    ) {
+      return [];
+    }
     return this.matching(relays, [filter]);
   }
 
@@ -98,8 +118,16 @@ class MemoryNetwork implements NostrRuntimeContract {
     return (await this.querySync(relays, filter))[0] ?? null;
   }
 
-  subscribe(_relays: string[], filters: Filter[], options?: SubscribeOptions) {
-    const events = this.matching(_relays, filters);
+  subscribe(relayList: string[], filters: Filter[], options?: SubscribeOptions) {
+    let events = this.matching(relayList, filters);
+    const keyPrefix = relayList.join(",");
+    for (const kind of this.holdBackKindOnce) {
+      const key = `${keyPrefix}:${kind}`;
+      if (events.some((e) => e.kind === kind) && !this.heldBack.has(key)) {
+        this.heldBack.add(key);
+        events = events.filter((e) => e.kind !== kind);
+      }
+    }
     let closed = false;
     queueMicrotask(() => {
       if (closed) return;
@@ -171,6 +199,13 @@ describe("publish_page service", () => {
     expect(stored.some((e) => e.content.includes("second body"))).toBe(false);
   });
 
+  it("does not duplicate a title that already starts the Markdown", async () => {
+    await useSigner(new LocalSigner());
+    const published = await publishPage({ title: "Notes", content: "# Notes\n\nbody" });
+    const page = await readPage(published.url);
+    expect(page.content.match(/# Notes/g)?.length).toBe(1);
+  });
+
   it("errors when every relay refuses the publish", async () => {
     await useSigner(new LocalSigner());
     network.accept.clear();
@@ -203,6 +238,77 @@ describe("publish_page service", () => {
     );
     const legacy = await readPage(legacyUrl);
     expect(legacy.content).toContain("readable by anyone");
+  });
+
+  it("preserves the link key and editor roster across share_page_collab and publish_page", async () => {
+    const owner = await useSigner(new LocalSigner());
+    const first = await publishPage({ title: "Notes", content: "first body" });
+    const other = new LocalSigner();
+    const editor = await other.getPublicKey();
+    const viewKey = parsePageLink(first.url).viewKey!;
+
+    // share_page_collab without an explicit viewKey must reuse the saved key.
+    await enableGroupSharing({
+      address: first.address,
+      content: "collab body",
+      mode: "restricted",
+      members: [{ pubkey: editor, role: "editor" }],
+    });
+    const d = first.address.split(":").slice(2).join(":");
+    const rosterBefore = await fetchRoster(owner, d, viewKey, 33458);
+    expect(rosterBefore?.members).toEqual([{ pubkey: editor, role: "editor" }]);
+
+    // Updating with the full link keeps the key and does not overwrite the roster.
+    const updated = await publishPage({
+      title: "Notes",
+      content: "updated body",
+      address: first.url,
+    });
+    expect(updated.url).toBe(first.url);
+    expect(updated.address).toBe(first.address);
+    const page = await readPage(first.url);
+    expect(page.content).toContain("updated body");
+    const rosterAfter = await fetchRoster(owner, d, viewKey, 33458);
+    expect(rosterAfter?.members).toEqual([{ pubkey: editor, role: "editor" }]);
+
+    // Without the link (and with the roster hiding the key record), update refuses
+    // instead of minting a new key.
+    await expect(
+      publishPage({ title: "Notes", content: "bad update", address: first.address }),
+    ).rejects.toThrow(/view key|key record|refusing/i);
+    expect((await readPage(first.url)).content).toContain("updated body");
+  });
+
+  it("errors when relays refuse the key record on first publish", async () => {
+    await useSigner(new LocalSigner());
+    network.refuseKinds.add(34579);
+    await expect(publishPage({ title: "Notes", content: "body" })).rejects.toThrow(
+      /key record.*Address: 33458:/i,
+    );
+  });
+
+  it("uses the link's key when relays do not return the key record", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    await useSigner(new LocalSigner());
+    const first = await publishPage({ title: "Notes", content: "first body" });
+    network.hideMetadataFromQuery = true;
+    vi.spyOn(Date, "now").mockReturnValue(1_700_000_100_000);
+
+    const second = await publishPage({
+      title: "Notes",
+      content: "second body",
+      address: first.url,
+    });
+    expect(second.address).toBe(first.address);
+    expect(second.url).toBe(first.url);
+    expect((await readPage(first.url)).content).toContain("second body");
+  });
+
+  it("retries relay read-back before failing", async () => {
+    await useSigner(new LocalSigner());
+    network.holdBackKindOnce.add(33458);
+    const result = await publishPage({ title: "Notes", content: "body" });
+    expect(result.relays.length).toBeGreaterThanOrEqual(2);
   });
 
   it("rejects updating another account's page", async () => {

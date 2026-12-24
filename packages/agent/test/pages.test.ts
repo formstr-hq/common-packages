@@ -139,6 +139,7 @@ describe("pages tools", () => {
       address: "33458:pk:abc",
       relays: ["wss://a", "wss://b"],
     });
+    expect(res.text).toContain("https://pages.formstr.app/doc/naddr1#nkeys1");
   });
 
   it("publish_page returns an error result when fewer than two relays confirm", async () => {

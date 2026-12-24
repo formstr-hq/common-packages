@@ -264,11 +264,14 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 > `url` opens on `https://pages.formstr.app/doc/<naddr>#<nkeys>` for anyone holding the link —
 > the key never reaches relays. To change the document, call `publish_page` again with the same
 > `address` and the new `title`/`content`: it keeps the address and view key (same link), uses a
-> strictly newer timestamp, and reads the event back from relays. It returns an error unless at
-> least two relays confirm the version. It is **always on** (not `--allow-writes`) because it
-> creates new pages and only updates pages this account published. **Never publish passwords,
-> keys, tokens, `.env` contents or customers' personal data.** `read_page({ url })` opens any
-> Pages link, including links someone else shared with you.
+> strictly newer timestamp, and reads the event back from relays (retrying briefly). Both the
+> page and its view-key record must be confirmed by at least two relays or it returns an error
+> with the page address/link. Updating never mints a new key: if the saved key record cannot be
+> read, pass the **full Pages link** (including `#nkeys`) or it refuses rather than breaking
+> existing links. An existing multi-writer editor roster is preserved. It is **always on** (not
+> `--allow-writes`) because it creates new pages and only updates pages this account published.
+> **Never publish passwords, keys, tokens, `.env` contents or customers' personal data.**
+> `read_page({ url })` opens any Pages link, including links someone else shared with you.
 
 > **Realtime collaboration (v2).** Pages released multi-writer documents with live
 > co-editing. A shared doc is identified by a **root address** (`<kind>:<owner>:<d>`, kind

@@ -7,9 +7,14 @@ import type { PageComment } from "../services";
 
 import type { ToolDef } from "./types";
 
-/** Fold a title into the Markdown body as an H1 (the doc has no plaintext title tag). */
+/** Fold a title into the Markdown body as an H1, unless content already starts with that heading. */
 function withTitle(title: string | undefined, content: string): string {
-  return title ? `# ${title}\n\n${content}` : content;
+  const t = title?.trim();
+  if (!t) return content;
+  const firstLine = content.trimStart().split("\n")[0]?.trim() ?? "";
+  const heading = /^#{1,6}\s+(.*)$/.exec(firstLine)?.[1]?.trim();
+  if (heading && heading.toLowerCase() === t.toLowerCase()) return content;
+  return `# ${t}\n\n${content}`;
 }
 
 export const pagesTools: ToolDef[] = buildPagesTools();
@@ -170,11 +175,15 @@ function buildPagesTools(): ToolDef[] {
           content,
           ...(address ? { address } : {}),
         });
-        return ok(`Published page "${title}" (confirmed on ${result.relays.length} relay(s)).`, {
-          url: result.url,
-          address: result.address,
-          relays: result.relays,
-        });
+        return ok(
+          `Published page "${title}" (confirmed on ${result.relays.length} relay(s)).\n` +
+            `${result.url}\nAddress: ${result.address}`,
+          {
+            url: result.url,
+            address: result.address,
+            relays: result.relays,
+          },
+        );
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err), "PUBLISH_FAILED");
       }

@@ -91,6 +91,33 @@ describe("prepareRichDocumentForStorage", () => {
     expect(resolved.kind === "rich" && resolved.doc).toEqual(doc);
   });
 
+  it("falls back to another default Blossom server when one returns 415", async () => {
+    const blobs = new Map<string, Uint8Array>();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("https://blossom.primal.net")) {
+        return new Response("upload rejected: unsupported media type", { status: 415 });
+      }
+      if (url.startsWith("https://blossom.oxtr.dev")) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if (init?.method === "PUT") {
+        const body = new Uint8Array(init.body as ArrayBuffer);
+        const sha = (init.headers as Record<string, string>)["X-SHA-256"];
+        blobs.set(sha, body);
+        return new Response(JSON.stringify({ sha256: sha, url: `https://nostr.download/${sha}` }));
+      }
+      const blob = blobs.get(url.split("/").pop()!);
+      return blob ? new Response(blob as unknown as BodyInit) : new Response("missing", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const prepared = await prepareRichDocumentForStorage(bigDoc(400));
+    expect(prepared.bodyManifest?.chunks.length).toBeGreaterThan(1);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith("https://nostr.download/upload"))).toBe(true);
+    const resolved = await resolveRichDocument(prepared.content);
+    expect(resolved.kind === "rich" && resolved.doc).toEqual(bigDoc(400));
+  });
+
   it("re-uploads only changed chunks on the next save", async () => {
     const first = await prepareRichDocumentForStorage(bigDoc(400), { servers: ["https://blossom.test"] });
     const uploadedFirst = blossom.uploads.length;

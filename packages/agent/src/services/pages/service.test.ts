@@ -196,11 +196,39 @@ describe("sharePage", () => {
     });
     expect(res.viewKey).toMatch(/^[0-9a-f]{64}$/);
     expect(res.editKey).toBeUndefined();
-    expect(res.url).toContain("/pages/naddr1");
+    expect(res.url).toMatch(/^https:\/\/pages\.formstr\.app\/doc\/naddr1/);
     expect(res.url).toContain("#nkeys1");
     // The doc was re-published encrypted under the viewKey.
     const e = (nostrRuntime.publish as any).mock.calls[0][1];
     expect(e.content).toBe("vk-enc");
+  });
+
+  it("bumps created_at past the version it replaces (same-second share cannot tie)", async () => {
+    const future = Math.floor(Date.now() / 1000) + 60;
+    routeQuerySync({
+      docs: [
+        {
+          id: "old",
+          pubkey: OWNER,
+          kind: PAGES_KINDS.document,
+          created_at: future,
+          sig: "s",
+          content: "ct",
+          tags: [["d", "d1"]],
+        },
+      ],
+      metadata: () => [],
+    });
+    const res = await sharePage({
+      address: `${PAGES_KINDS.document}:${OWNER}:d1`,
+      content: "x",
+      canEdit: false,
+    });
+    const docEvent = (nostrRuntime.publish as any).mock.calls
+      .map((c: any[]) => c[1])
+      .find((e: any) => e.kind === PAGES_KINDS.document);
+    expect(docEvent.created_at).toBe(future + 1);
+    expect(res.url).toMatch(/^https:\/\/pages\.formstr\.app\/doc\//);
   });
 
   it("mints an editKey too when canEdit, and signs as the editKey", async () => {

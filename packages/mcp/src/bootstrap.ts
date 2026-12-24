@@ -1,5 +1,11 @@
 import { defaultNostrRuntime, relayManager, signerManager, signerPool } from "@formstr/core";
-import { type Signer, type StoredAccount } from "@formstr/signer";
+import {
+  decryptNcryptsec,
+  LocalSigner,
+  type Signer,
+  type StoredAccount,
+} from "@formstr/signer";
+import { nip19 } from "nostr-tools";
 import type { AbstractSimplePool } from "nostr-tools/abstract-pool";
 import { useWebSocketImplementation as setWebSocketImplementation } from "nostr-tools/pool";
 import WebSocket from "ws";
@@ -54,6 +60,8 @@ export interface BootstrapDeps {
   pool?: AbstractSimplePool;
   /** ncryptsec boot passphrase; defaults to `FORMSTR_MCP_NCRYPTSEC_PASSPHRASE`. */
   passphrase?: string;
+  /** In-memory ncryptsec override; defaults to `FORMSTR_MCP_NCRYPTSEC`. */
+  ncryptsec?: string;
   /**
    * Interactively read the ncryptsec passphrase when none is configured. Only
    * wired up for interactive TTY runs — when an MCP host spawns the server,
@@ -90,6 +98,27 @@ export async function bootstrap(
   (signerPool as any)._WebSocket = WebSocket;
   if (input.relays?.length) overrideRelays(input.relays);
 
+  // Unattended sign-in from an encrypted key in the environment: decrypt into a
+  // LocalSigner in memory and never touch the keystore (neither read nor write).
+  const envNcryptsec = (deps.ncryptsec ?? process.env.FORMSTR_MCP_NCRYPTSEC)?.trim();
+  if (envNcryptsec) {
+    const secretKey = await decryptEnvNcryptsec(envNcryptsec, deps);
+    const active = new LocalSigner(secretKey);
+    const pubkey = await active.getPublicKey();
+    const account: StoredAccount = {
+      npub: nip19.npubEncode(pubkey),
+      pubkey,
+      method: "ncryptsec",
+    };
+    if (input.account && !findAccount([account], input.account)) {
+      throw new Error(
+        `--account ${input.account} does not match the key in FORMSTR_MCP_NCRYPTSEC.`,
+      );
+    }
+    signerManager.setActiveSigner(toNostrSigner(active), mapMethod(account.method), account.pubkey);
+    return account;
+  }
+
   const signer = await (deps.buildSigner ?? buildMcpSigner)();
   const account = await selectAccount(signer, input.account);
   await unlock(signer, account, deps);
@@ -98,6 +127,58 @@ export async function bootstrap(
   if (!active) throw new Error("Unlock failed: no active signer after sign-in.");
   signerManager.setActiveSigner(toNostrSigner(active), mapMethod(account.method), account.pubkey);
   return account;
+}
+
+
+/**
+ * Decrypt FORMSTR_MCP_NCRYPTSEC in memory. Uses the configured passphrase
+ * (deps.passphrase or FORMSTR_MCP_NCRYPTSEC_PASSPHRASE); on an interactive run
+ * falls back to prompting (with retries) when it is missing or wrong.
+ */
+async function decryptEnvNcryptsec(ncryptsec: string, deps: BootstrapDeps): Promise<Uint8Array> {
+  if (!ncryptsec.startsWith("ncryptsec1")) {
+    throw new Error(
+      "FORMSTR_MCP_NCRYPTSEC must be a NIP-49 encrypted key (ncryptsec1…). Plain secret keys are not accepted.",
+    );
+  }
+  const attempt = (passphrase: string): Uint8Array | null => {
+    try {
+      return decryptNcryptsec(ncryptsec, passphrase);
+    } catch {
+      return null;
+    }
+  };
+  const configured = deps.passphrase ?? process.env.FORMSTR_MCP_NCRYPTSEC_PASSPHRASE;
+  if (configured) {
+    const secretKey = attempt(configured);
+    if (secretKey) return secretKey;
+    if (!deps.promptPassphrase) {
+      throw new Error(
+        "The configured passphrase (FORMSTR_MCP_NCRYPTSEC_PASSPHRASE) did not unlock " +
+          "FORMSTR_MCP_NCRYPTSEC — set it to the passphrase that matches this encrypted key.",
+      );
+    }
+    console.error(
+      "formstr-mcp: the configured passphrase didn't unlock FORMSTR_MCP_NCRYPTSEC — enter it manually.",
+    );
+  } else if (!deps.promptPassphrase) {
+    throw new Error(
+      "FORMSTR_MCP_NCRYPTSEC is set but no passphrase is available. " +
+        "Set FORMSTR_MCP_NCRYPTSEC_PASSPHRASE to the passphrase that unlocks this encrypted key.",
+    );
+  }
+
+  const promptPassphrase = deps.promptPassphrase!;
+  for (let i = 1; i <= MAX_PASSPHRASE_ATTEMPTS; i++) {
+    const passphrase = await promptPassphrase("Passphrase to unlock FORMSTR_MCP_NCRYPTSEC: ");
+    const secretKey = attempt(passphrase);
+    if (secretKey) return secretKey;
+    const left = MAX_PASSPHRASE_ATTEMPTS - i;
+    if (left > 0) console.error(`formstr-mcp: incorrect passphrase, ${left} attempt(s) left.`);
+  }
+  throw new Error(
+    `Incorrect passphrase for FORMSTR_MCP_NCRYPTSEC after ${MAX_PASSPHRASE_ATTEMPTS} attempts.`,
+  );
 }
 
 async function selectAccount(signer: Signer, requested?: string): Promise<StoredAccount> {

@@ -1,3 +1,5 @@
+import type { ToolModule } from "@formstr/agent";
+
 import { type Cli, splitRelays } from "./cli";
 
 export interface ResolvedConfig {
@@ -5,6 +7,8 @@ export interface ResolvedConfig {
   account?: string;
   relays?: string[];
   allowWrites: boolean;
+  /** Restrict the registered tools to these modules (undefined = all). */
+  modules?: ToolModule[];
 }
 
 /**
@@ -18,5 +22,6 @@ export function resolveConfig(cli: Cli, env: NodeJS.ProcessEnv): ResolvedConfig 
     account: cli.account,
     relays: cli.relays ?? splitRelays(env.FORMSTR_RELAYS),
     allowWrites: cli.allowWrites,
+    ...(cli.modules ? { modules: cli.modules } : {}),
   };
 }

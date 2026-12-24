@@ -40,6 +40,13 @@ file. The alternative, an `ncryptsec` key, unlocks with a passphrase supplied vi
 `FORMSTR_MCP_NCRYPTSEC_PASSPHRASE` env var in the host config. Either way **the key never
 reaches you**.
 
+- **Unattended agents — sign in from an encrypted key in the environment.** Set
+  `FORMSTR_MCP_NCRYPTSEC` to the agent's `ncryptsec1…` key and
+  `FORMSTR_MCP_NCRYPTSEC_PASSPHRASE` to its passphrase. At boot the server decrypts it into
+  memory and never reads or writes the keystore, so no terminal or `login` step is needed. The
+  value must be an encrypted `ncryptsec`; a plain `nsec` or hex key is still not accepted
+  anywhere.
+
 **2. The host starts the server.** The user adds an entry to their MCP host config
 (`claude_desktop_config.json`, Cursor's `~/.cursor/mcp.json`, Goose, …):
 
@@ -61,6 +68,9 @@ reaches you**.
 - The flag does **not** make anything automatic — every gated tool still requires you to pass
   `confirm: true`, and you should only do that after the user agrees (see
   [the confirm gate](#the-confirm-gate)).
+- Add `"--modules", "pages"` to register **only** the Pages tools (20 instead of 97) — ideal
+  for unattended agents that only publish and read Pages. Use a comma-separated list for other
+  subsets.
 - Add `"--relays", "wss://a,wss://b"` to override the relay set if the user asks.
 
 That's the whole setup. If the tools are present and `list_*` calls work, you're good — the
@@ -79,9 +89,10 @@ sections below are everything else.
    for.
 4. **Addresses and coordinates are exact strings.** Coordinates look like `kind:pubkey:d`.
    naddr/npub are bech32. Don't "fix" or reformat them.
-5. **Report outcomes honestly.** Tools return `ok`/`errorCode`. Relay publishes return per-relay
-   results; partial success is normal. Say what actually happened, don't claim success on a
-   failed call.
+5. **Report outcomes honestly.** Tools return `ok`/`errorCode`. `publish_page` reads the page
+   back and fails unless at least two relays have the new version — never claim a page was
+   published when it returned an error. Other relay publishes may have partial success; say
+   what actually happened.
 6. **The user's key never reaches you.** No tool returns secrets. If you ever see key material
    in output, stop and tell the user — it's a bug.
 7. **Prefer the smallest action.** Use list/get to confirm before update/delete. Never delete or
@@ -117,7 +128,7 @@ outward actions (send mail, share) or deletions, always surface the effect to th
 
 ### What is gated
 
-Gated (`confirm: true` required) — 46 of 95 tools:
+Gated (`confirm: true` required) — 46 of 97 tools:
 `update_form`, `share_form`, `delete_form`, `submit_form_response`,
 `delete_calendar_event`, `update_calendar_event`, `attach_form_to_event`, `update_calendar`,
 `delete_calendar`, `add_event_to_calendar`, `remove_event_from_calendar`, `approve_booking`,
@@ -130,9 +141,9 @@ Gated (`confirm: true` required) — 46 of 95 tools:
 `update_sheet_cells`, `write_sheet_rows`, `append_sheet_rows`, `add_sheet_tab`, `share_sheet`,
 `revoke_sheet_access`, `get_sheet_link`, `delete_sheet`.
 
-The other 49 are always on. **"Always on" still means it publishes to the user's identity** —
-`create_*`, `save_private_note`, `import_form_from_naddr`, and `submit_*` are real writes even
-though they don't need `confirm`.
+The other 51 are always on. **"Always on" still means it publishes to the user's identity** —
+`create_*`, `publish_page`, `save_private_note`, `import_form_from_naddr`, and `submit_*` are real
+writes even though they don't need `confirm`.
 
 > If a gated tool is **absent** from your tool list entirely, the server was started without
 > `--allow-writes`. Tell the user; you cannot enable it from here.
@@ -148,6 +159,7 @@ though they don't need `confirm`.
 | Calendar event / calendar | `coordinate` = `kind:pubkey:d` | `31923:<pk>:my-event` | `list_calendar_events`, `create_calendar_event` |
 | Calendar list | its `id` (d-tag) | `work` | `list_calendars`, `create_calendar` |
 | Page / doc | `docId` (d-tag) + author `pubkey`, or an `address` | — | `list_pages`, `create_page` |
+| Pages link | `https://pages.formstr.app/doc/<naddr>#<nkeys>` (view key after `#`) | — | `publish_page`, `share_page`, `share_page_collab` |
 | Poll | `pollEventId` | `ab12…` | `list_polls`, `create_poll` |
 | Drive file | `name` (+ optional `folder`) | `report.pdf` | `browse_files` |
 | Kanban board | `coordinate` = `kind:pubkey:d` (`30301` public / `32301` private) | `30301:<pk>:<d>` | `list_kanban_boards`, `create_kanban_board` |
@@ -222,7 +234,7 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 > (npub/hex) receive NIP-59 invitations. To attach a registration form, pass
 > `registrationFormRef` and, for encrypted forms, `registrationFormViewKey`.
 
-### Pages (18)
+### Pages (20)
 
 | Tool | Required args | Notes |
 | --- | --- | --- |
@@ -232,7 +244,9 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 | `get_page_tags` | `address` | Private labels. |
 | `get_page_roster` | `address`, `viewKey` | v2 access list: write mode (`restricted`/`open`) + members. |
 | `list_page_comments` | `address`, `viewKey` | Inline comments/suggestions (kind 1494). |
-| `create_page` | `title`, `content` | Markdown in; stored encrypted as a rich document (kind 33458). Always on. |
+| `publish_page` | `title`, `content` (optional `address` to update) | **Preferred for agent-written docs.** View-key link from the first write, same address/key on updates, read back from relays (fails unless ≥2 have it). Always on. |
+| `read_page` | `url` | Open **any** Pages link (including links others shared); decrypts with the key after `#`. Always on. |
+| `create_page` | `title`, `content` | Markdown in; stored encrypted as a rich document (kind 33458). Owner-only encryption until shared. Always on. |
 | `save_private_note` | `title`, `content` | Quick encrypted note. Always on. |
 | `set_page_tags` | `address`, `tags` | Always on. |
 | `open_page_collab` | `address`, `viewKey` | Open a **live** (realtime Yjs) session; returns `sessionId`, current text, peers. |
@@ -244,6 +258,17 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 | `share_page_collab` ⚠ | `address`, `content` | **v2** multi-writer share; `mode` `restricted`/`open`, `members`. Gated. |
 | `edit_page_collab` ⚠ | `sessionId`, `content` | Write into a live session (`mode` append/replace); saves a snapshot. Gated. |
 | `add_page_comment` ⚠ | `address`, `eventId`, `viewKey`, `content` | Gated. |
+
+> **Publishing with `publish_page` (agents).** First call with `title` and `content` mints a
+> view key, encrypts the rich document under it, and returns `{ url, address, relays }`. The
+> `url` opens on `https://pages.formstr.app/doc/<naddr>#<nkeys>` for anyone holding the link —
+> the key never reaches relays. To change the document, call `publish_page` again with the same
+> `address` and the new `title`/`content`: it keeps the address and view key (same link), uses a
+> strictly newer timestamp, and reads the event back from relays. It returns an error unless at
+> least two relays confirm the version. It is **always on** (not `--allow-writes`) because it
+> creates new pages and only updates pages this account published. **Never publish passwords,
+> keys, tokens, `.env` contents or customers' personal data.** `read_page({ url })` opens any
+> Pages link, including links someone else shared with you.
 
 > **Realtime collaboration (v2).** Pages released multi-writer documents with live
 > co-editing. A shared doc is identified by a **root address** (`<kind>:<owner>:<d>`, kind
@@ -426,6 +451,21 @@ share_form { formId: F, formPubkey: P, recipients: ["npub1…"], confirm: true }
 → tell the user it's shared and irreversible-ish
 ```
 
+### "Write up research and give me a link"
+
+```
+publish_page { title: "Relay comparison", content: "## Findings\n\n…" }
+→ { url: "https://pages.formstr.app/doc/naddr1…#nkeys1…", address: "33458:<pk>:<d>",
+    relays: ["wss://…", "wss://…"] }
+
+# later, change the same page (same link, same key):
+publish_page { title: "Relay comparison", content: "## Findings\n\nUpdated…",
+               address: "33458:<pk>:<d>" }
+
+# read a link someone sent you:
+read_page { url: "https://pages.formstr.app/doc/naddr1…#nkeys1…" }
+```
+
 ### "Schedule a meeting with X"
 
 ```
@@ -531,8 +571,14 @@ move_kanban_card  { board: "<coord>", cardId: "<id>", status: "Done", confirm: t
   with `BAD_INPUT` rather than ignored. Use exactly the parameter names in this guide. (This is
   deliberate: before, a typo'd parameter was silently dropped and you'd think a write happened
   when it didn't.)
-- **Partial relay success** — publish tools return per-relay results. Report how many relays
-  accepted; a few failing is normal and not an error.
+- **`PUBLISH_FAILED`** — `publish_page` could not confirm the new version on at least two
+  relays (or the address belongs to another account / does not exist). Keep the file and report
+  the failure honestly; do not invent a link.
+- **`BAD_PAGE_LINK`** — `read_page` could not parse the URL, the page was not found, or the key
+  in the `#nkeys` fragment could not decrypt it.
+- **Partial relay success** — most publish tools are best-effort. Report how many relays
+  accepted; a few failing is normal for them. `publish_page` is stricter and returns an error
+  below two confirming relays.
 - **Gated tools missing** — the server runs without `--allow-writes`. You can't change it; tell
   the user.
 - **Encrypted data looks like ciphertext** — you need the `viewKey`/`nsec`. Ask the user or list

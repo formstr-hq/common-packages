@@ -25,6 +25,11 @@ describe("resolveConfig", () => {
     expect(cfg.relays).toEqual(["wss://a.example", "wss://b.example"]);
   });
 
+  it("passes --modules through and defaults to all modules", () => {
+    expect(resolveConfig(baseCli(), {}).modules).toBeUndefined();
+    expect(resolveConfig(baseCli({ modules: ["pages"] }), {}).modules).toEqual(["pages"]);
+  });
+
   it("carries allowWrites and ignores any FORMSTR_NSEC", () => {
     const cfg = resolveConfig(baseCli({ allowWrites: true }), { FORMSTR_NSEC: "nsec1whatever" });
     expect(cfg.allowWrites).toBe(true);

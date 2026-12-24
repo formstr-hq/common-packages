@@ -6,6 +6,17 @@ import { z } from "zod";
 
 import { readInstalledVersion } from "./version";
 
+/** Short server-level guidance sent in the MCP initialize handshake. */
+export const SERVER_INSTRUCTIONS =
+  "Formstr tools work on the person's encrypted Formstr data and Pages documents on Nostr. " +
+  "Use Pages when asked to write research, plans, reports, specs or anything another person " +
+  "should read: publish it with publish_page (reuse the returned address to update the same " +
+  "page and keep its link), and open shared Pages with read_page. Never publish passwords, " +
+  "keys, tokens, .env contents or customers' personal data. publish_page only reports success " +
+  "after at least two relays return the new version; if it fails, keep the file and report the " +
+  "failure honestly. Read/list before updating or deleting, and do not pass confirm:true for a " +
+  "gated action without the person's agreement.";
+
 /**
  * Map a neutral `ToolResult` to the SDK's `CallToolResult`. The error code is folded
  * back into the text (`"message (CODE)"`) to preserve the exact body external MCP
@@ -21,8 +32,13 @@ function adapt(r: ToolResult): CallToolResult {
 }
 
 export function buildServer(ctx: ToolCtx): McpServer {
-  const server = new McpServer({ name: "formstr", version: readInstalledVersion() });
+  const server = new McpServer(
+    { name: "formstr", version: readInstalledVersion() },
+    { instructions: SERVER_INSTRUCTIONS },
+  );
+  const allowedModules = ctx.modules ? new Set(ctx.modules) : null;
   for (const t of toolRegistry) {
+    if (allowedModules && !allowedModules.has(t.module)) continue;
     if (t.write && !ctx.allowWrites) continue;
     server.registerTool(
       t.name,

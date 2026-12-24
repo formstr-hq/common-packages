@@ -96,7 +96,8 @@ After `login`, no key belongs in the config:
 }
 ```
 
-Add `"--allow-writes"` to `args` to enable the gated (destructive/outward) tools, and
+Add `"--allow-writes"` to `args` to enable the gated (destructive/outward) tools,
+`"--modules", "pages"` to register only the Pages tools (20 instead of 97), and
 `"--relays", "wss://a,wss://b"` to override relays.
 
 > **Note:** the default (no `--allow-writes`) is _not_ read-only. Create/import tools
@@ -195,16 +196,23 @@ unattended. At boot the active account is unlocked headlessly:
   the simplest setup for a host: `formstr-mcp switch <npub>` to a bunker account and the
   config needs no secret at all.
 
+**No terminal at all (unattended agents).** You can also supply the account as a NIP-49
+encrypted key directly in the environment — `FORMSTR_MCP_NCRYPTSEC` (`ncryptsec1…`) plus
+`FORMSTR_MCP_NCRYPTSEC_PASSPHRASE`. At boot the server decrypts it into memory and never reads
+or writes the keystore, so `login` is not needed. A plain `nsec`/hex key is still never accepted.
+
 | Variable                           | Meaning                                                           |
 | ---------------------------------- | ----------------------------------------------------------------- |
-| `FORMSTR_MCP_NCRYPTSEC_PASSPHRASE` | unlock the active ncryptsec account at boot                       |
+| `FORMSTR_MCP_NCRYPTSEC`            | NIP-49 encrypted key to sign in from memory (no keystore)          |
+| `FORMSTR_MCP_NCRYPTSEC_PASSPHRASE` | unlock the active / env ncryptsec account at boot                 |
 | `FORMSTR_MCP_PASSPHRASE`           | encrypts the at-rest keystore **file** (keychain-less hosts only) |
 | `FORMSTR_MCP_KEYSTORE`             | force `file` or `keychain` backend (optional)                     |
 | `FORMSTR_MCP_CONFIG_DIR`           | keystore directory (default `~/.config/formstr-mcp`)              |
 | `FORMSTR_RELAYS`                   | comma-separated relay override (optional)                         |
 | `FORMSTR_MCP_DEBUG`                | print full stack traces on fatal errors (set to `1`)              |
 
-CLI flags: `--relays <wss://a,wss://b>`, `--allow-writes`, `--account <npub|hex>`.
+CLI flags: `--relays <wss://a,wss://b>`, `--allow-writes`, `--account <npub|hex>`,
+`--modules <pages,forms,…>`.
 There is no plaintext-nsec path — a raw key is never read from env, flags, or a config file.
 
 ## Forms tools
@@ -244,6 +252,8 @@ publishes a roster of editors, and live edits merge over Nostr via Yjs.
 
 **Read / session (always on)**
 
+- `read_page` — open any Pages link (`https://pages.formstr.app/doc/<naddr>#<nkeys>`),
+  including links other people shared; decrypts with the key in the URL fragment.
 - `list_pages` / `get_page` — your documents (pass `viewKey` for a shared one).
 - `list_shared_pages` — docs shared with you; carries the `viewKey`.
 - `get_page_tags` — private labels.
@@ -255,6 +265,10 @@ publishes a roster of editors, and live edits merge over Nostr via Yjs.
 
 **Create (always on)**
 
+- `publish_page` — publish Markdown as a view-key-encrypted page and return its
+  `https://pages.formstr.app/doc/<naddr>#<nkeys>` link. Pass the returned `address` to update the
+  same page and keep the same key; it reads the page back from relays and returns an error
+  unless at least two relays have the new version. Not gated by `--allow-writes`.
 - `create_page` / `save_private_note` — encrypted Markdown.
 - `set_page_tags` — set labels.
 

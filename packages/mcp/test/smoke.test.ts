@@ -59,6 +59,16 @@ describe("smoke: stdio handshake", () => {
     expect(names.has("share_form")).toBe(false);
   }, 30_000);
 
+  it("--modules pages lists only Pages tools (no mail tools)", async () => {
+    const names = await toolNames(["--modules", "pages", "--allow-writes"]);
+    expect(names.has("publish_page")).toBe(true);
+    expect(names.has("read_page")).toBe(true);
+    expect(names.has("update_page")).toBe(true);
+    expect(names.has("list_mail")).toBe(false);
+    expect(names.has("send_mail")).toBe(false);
+    expect(names.has("list_forms")).toBe(false);
+  }, 30_000);
+
   it("--allow-writes exposes gated tools", async () => {
     const names = await toolNames(["--allow-writes"]);
     expect(names.has("delete_form")).toBe(true);
@@ -108,7 +118,38 @@ describe("buildServer", () => {
     expect(count(rw)).toBeGreaterThan(count(ro));
   });
 
-  it("registers all 95 tools with writes enabled", () => {
-    expect(count(buildServer({ allowWrites: true }))).toBe(95);
+  it("registers all 97 tools with writes enabled", () => {
+    expect(count(buildServer({ allowWrites: true }))).toBe(97);
   });
+
+  it("--modules pages exposes only Pages tools (no mail or forms)", () => {
+    const s = buildServer({ allowWrites: true, modules: ["pages"] });
+    const names = Object.keys(
+      (s as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools ?? {},
+    );
+    expect(names).toHaveLength(20);
+    expect(names).toContain("publish_page");
+    expect(names).toContain("read_page");
+    expect(names).not.toContain("list_mail");
+    expect(names).not.toContain("send_mail");
+    expect(names).not.toContain("list_forms");
+  });
+
+  it("passes server instructions on initialize", async () => {
+    const transport = new StdioClientTransport({
+      command: "node",
+      args: ["dist/index.js"],
+      env: spawnEnv(),
+    });
+    const client = new Client({ name: "test", version: "0.0.1" });
+    await client.connect(transport);
+    try {
+      const instructions = client.getInstructions() ?? "";
+      expect(instructions).toContain("publish_page");
+      expect(instructions).toMatch(/never publish/i);
+      expect(instructions).toMatch(/address/i);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
 });

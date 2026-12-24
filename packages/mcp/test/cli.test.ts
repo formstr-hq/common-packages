@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { parseCli, splitRelays, helpText, formatFatal } from "../src/cli";
+import { parseCli, splitModules, splitRelays, helpText, formatFatal } from "../src/cli";
 
 describe("parseCli", () => {
   it("defaults to the run command", () => {
@@ -51,6 +51,14 @@ describe("parseCli", () => {
     expect(cli.account).toBe("abcd");
   });
 
+  it("parses --modules and validates module names", () => {
+    expect(parseCli(["--modules", "pages"]).modules).toEqual(["pages"]);
+    expect(parseCli(["run", "--modules", "pages, forms,pages"]).modules).toEqual(["pages", "forms"]);
+    expect(parseCli([]).modules).toBeUndefined();
+    expect(splitModules("pages")).toEqual(["pages"]);
+    expect(() => parseCli(["--modules", "pages,bogus"])).toThrow(/Unknown module.*bogus/);
+  });
+
   it("no longer accepts --nsec", () => {
     const cli = parseCli(["run", "--nsec", "nsec1xyz"]);
     expect(cli).not.toHaveProperty("nsec");
@@ -81,6 +89,8 @@ describe("helpText", () => {
     }
     expect(text).toContain("--allow-writes");
     expect(text).toContain("--account");
+    expect(text).toContain("--modules");
+    expect(text).toContain("FORMSTR_MCP_NCRYPTSEC");
     expect(text).toContain("FORMSTR_MCP_NCRYPTSEC_PASSPHRASE");
   });
 

@@ -5,6 +5,7 @@ import {
   nip44SelfEncrypt,
   nip44SelfDecrypt,
   encodeNKeys,
+  decodeNKeys,
 } from "@formstr/core";
 import type { EventTemplate, Event, Filter } from "nostr-tools";
 import { finalizeEvent, nip19 } from "nostr-tools";
@@ -599,16 +600,231 @@ export function isPageDeleted(event: Event, index: DeletionIndex): boolean {
 
 // ── Share ───────────────────────────────────────────────
 
-/** Pure builder: `/pages/<naddr>#<nkeys>` for an address + keys. */
+/** Where Pages documents open (the standalone `nostr-docs` app). */
+export const PAGES_APP_ORIGIN = "https://pages.formstr.app";
+
+/** Pure builder: `<PAGES_APP_ORIGIN>/doc/<naddr>#<nkeys>` for an address + keys. */
 export function generateShareLink(address: string, viewKey: string, editKey?: string): ShareResult {
   const [kindStr, pubkey, identifier] = address.split(":");
   const naddr = nip19.naddrEncode({ pubkey, kind: Number(kindStr), identifier });
   const nkeys = encodeNKeys({ viewKey, ...(editKey ? { editKey } : {}) });
-  const origin =
-    typeof window !== "undefined" && window.location?.origin
-      ? window.location.origin
-      : "https://formstr.app";
-  return { url: `${origin}/pages/${naddr}#${nkeys}`, address, viewKey, editKey };
+  return { url: `${PAGES_APP_ORIGIN}/doc/${naddr}#${nkeys}`, address, viewKey, editKey };
+}
+
+/** A parsed Pages document link (`/doc/<naddr>#nkeys…` or legacy `/pages/…`). */
+export interface ParsedPageLink {
+  address: string;
+  kind: number;
+  owner: string;
+  d: string;
+  viewKey?: string;
+  editKey?: string;
+}
+
+/**
+ * Parse any Pages link: `https://pages.formstr.app/doc/<naddr>#<nkeys>`,
+ * `https://formstr.app/pages/<naddr>#<nkeys>`, or a bare `naddr#nkeys`.
+ * The view key lives only in the URL fragment, never on relays.
+ */
+export function parsePageLink(input: string): ParsedPageLink {
+  const raw = input.trim();
+  if (!raw) throw new Error("Not a valid Pages link: empty URL.");
+  let url: URL;
+  try {
+    // A bare `naddr#nkeys` has no scheme; treat it as a Pages path for parsing.
+    url = new URL(raw.startsWith("http://") || raw.startsWith("https://") ? raw : `${PAGES_APP_ORIGIN}/doc/${raw}`);
+  } catch {
+    throw new Error(`Not a valid Pages link: ${input}`);
+  }
+  const segments = url.pathname.split("/").filter(Boolean);
+  const marker = segments.findIndex((s) => s === "doc" || s === "pages");
+  const naddr = marker >= 0 ? segments[marker + 1] : segments[segments.length - 1];
+  if (!naddr?.startsWith("naddr1")) {
+    throw new Error(`Not a valid Pages link (missing naddr): ${input}`);
+  }
+  let decoded: ReturnType<typeof nip19.decode>;
+  try {
+    decoded = nip19.decode(naddr);
+  } catch {
+    throw new Error(`Not a valid Pages link (bad naddr): ${input}`);
+  }
+  if (decoded.type !== "naddr") {
+    throw new Error(`Not a valid Pages link (not a document address): ${input}`);
+  }
+  const { kind, pubkey, identifier } = decoded.data;
+  if (!pubkey || !identifier) {
+    throw new Error(`Not a valid Pages link (incomplete naddr): ${input}`);
+  }
+  const fragment = url.hash.replace(/^#/, "");
+  let viewKey: string | undefined;
+  let editKey: string | undefined;
+  if (fragment) {
+    if (!fragment.startsWith("nkeys1")) {
+      throw new Error(`Not a valid Pages link (bad key fragment): ${input}`);
+    }
+    try {
+      const keys = decodeNKeys(fragment);
+      if (keys.viewKey) viewKey = keys.viewKey;
+      if (keys.editKey) editKey = keys.editKey;
+    } catch {
+      throw new Error(`Not a valid Pages link (unreadable key fragment): ${input}`);
+    }
+  }
+  return {
+    address: `${kind}:${pubkey}:${identifier}`,
+    kind,
+    owner: pubkey,
+    d: identifier,
+    ...(viewKey ? { viewKey } : {}),
+    ...(editKey ? { editKey } : {}),
+  };
+}
+
+/** Resolve a publish_page `address` argument: an address, naddr, or Pages link. */
+function parseDocumentAddress(input: string): ParsedPageLink {
+  const raw = input.trim();
+  if (raw.startsWith("naddr1")) return parsePageLink(raw);
+  if (raw.startsWith("http://") || raw.startsWith("https://")) return parsePageLink(raw);
+  const ref = parseRootAddress(raw);
+  if (!ref || !ref.owner || !ref.d) throw new Error(`Not a valid document address: ${input}`);
+  return { address: rootAddress(ref.owner, ref.d, ref.kind), kind: ref.kind, owner: ref.owner, d: ref.d };
+}
+
+/** Minimum relays that must return the new version when read back. */
+const MIN_CONFIRMED_RELAYS = 2;
+const READ_BACK_TIMEOUT_MS = 4000;
+
+export interface PublishPageParams {
+  title: string;
+  content: string;
+  /** Existing page address / naddr / link; omit to create a new page. */
+  address?: string;
+}
+
+export interface PublishedPage {
+  url: string;
+  address: string;
+  /** Relays that returned the published version on read-back. */
+  relays: string[];
+}
+
+function withTitle(title: string, content: string): string {
+  return title ? `# ${title}\n\n${content}` : content;
+}
+
+/** True when `relay` returns the exact signed event on an address read-back. */
+function relayHasEvent(relay: string, event: Event, dTag: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let handle: { unsub(): void } | undefined;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      try {
+        handle?.unsub();
+      } catch {
+        /* best-effort */
+      }
+      resolve(ok);
+    };
+    timer = setTimeout(() => finish(false), READ_BACK_TIMEOUT_MS);
+    try {
+      handle = nostrRuntime.subscribe(
+        [relay],
+        [{ kinds: [event.kind], authors: [event.pubkey], "#d": [dTag] } as Filter],
+        {
+          onEvent: (ev) => {
+            if (ev.id === event.id) finish(true);
+          },
+          onEose: () => finish(false),
+        },
+      );
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+async function confirmPublished(
+  event: Event,
+  dTag: string,
+  relays: string[],
+): Promise<string[]> {
+  const checks = await Promise.all(relays.map((relay) => relayHasEvent(relay, event, dTag)));
+  return relays.filter((_, i) => checks[i]);
+}
+
+/**
+ * Publish a new encrypted page, or a new version of one this account already
+ * published, under a view key minted on the first write. Reads the event back
+ * from relays and fails unless at least two relays return it.
+ */
+export async function publishPage(params: PublishPageParams): Promise<PublishedPage> {
+  const signer = await signerManager.getSigner();
+  const author = await signer.getPublicKey();
+  const relays = RELAYS();
+
+  let dTag: string | undefined;
+  let viewKey: string;
+
+  if (params.address) {
+    const ref = parseDocumentAddress(params.address);
+    if (ref.owner !== author) {
+      throw new Error("Only the account that published a page can update it.");
+    }
+    dTag = ref.d;
+    const existing = await fetchNewestDocumentEvent(author, ref.d);
+    if (!existing) throw new Error(`No page found at ${ref.address}.`);
+    const meta = await fetchDocMetadata(ref.address).catch(() => undefined);
+    viewKey =
+      typeof meta?.viewKey === "string" && meta.viewKey ? meta.viewKey : generateViewKey().hex;
+  } else {
+    viewKey = generateViewKey().hex;
+  }
+
+  const page = await savePage({
+    content: withTitle(params.title, params.content),
+    ...(dTag ? { existingId: dTag } : {}),
+    viewKey,
+  });
+  const event = page.event;
+  if (!event) throw new Error("Page was not signed.");
+
+  const confirmed = await confirmPublished(event, page.id, relays);
+  if (confirmed.length < MIN_CONFIRMED_RELAYS) {
+    const missing = relays.filter((r) => !confirmed.includes(r));
+    throw new Error(
+      `Published page was only confirmed by ${confirmed.length} of ${relays.length} relay(s); ` +
+        `at least ${MIN_CONFIRMED_RELAYS} are required to report success.` +
+        (missing.length ? ` Missing: ${missing.join(", ")}.` : ""),
+    );
+  }
+
+  // Remember the view key so later updates at the same address keep the same link.
+  await saveDocMetadata(page.address, { viewKey });
+
+  const link = generateShareLink(page.address, viewKey);
+  return { url: link.url, address: page.address, relays: confirmed };
+}
+
+/**
+ * Read any Pages document from its link (the view key travels in the `#nkeys`
+ * fragment), including links shared by someone else.
+ */
+export async function readPage(url: string): Promise<PageDocument> {
+  const parsed = parsePageLink(url);
+  const page = await fetchPage(parsed.owner, parsed.d, parsed.viewKey, parsed.kind);
+  if (!page) throw new Error(`Page not found at ${parsed.address}.`);
+  if (page.isEncrypted) {
+    throw new Error(
+      parsed.viewKey
+        ? "Could not decrypt this page with the key in the link."
+        : "This page link has no view key (nkeys fragment), so the encrypted document cannot be read.",
+    );
+  }
+  return page;
 }
 
 export interface SharePageParams {
@@ -634,7 +850,8 @@ export interface SharePageParams {
  */
 export async function sharePage(params: SharePageParams): Promise<ShareResult> {
   const signer = await signerManager.getSigner();
-  const [, ownerPubkey, dTag] = params.address.split(":");
+  const [, ownerPubkey, ...dParts] = params.address.split(":");
+  const dTag = dParts.join(":");
 
   const originalMeta = await fetchDocMetadata(params.address).catch(() => undefined);
   if (params.canEdit && originalMeta?.sharedAs) {
@@ -656,9 +873,13 @@ export async function sharePage(params: SharePageParams): Promise<ShareResult> {
   // nodes and the DOCX source carry over.
   const body = await encodeBody(kind, params, previous && { doc: previous.doc, ooxml: previous.ooxml });
   const encrypted = await encryptWithViewKey(viewKeyHex, body.content);
+  const authorPubkey = editKeyHex ? pubkeyFromHex(editKeyHex) : await signer.getPublicKey();
+  const prevVersion = await fetchNewestDocumentEvent(authorPubkey, dTag);
   const template: EventTemplate = {
     kind,
-    created_at: Math.floor(Date.now() / 1000),
+    // Strictly supersede the version it replaces; created_at is in seconds, so
+    // a share in the same second as the previous write would otherwise tie.
+    created_at: Math.max(Math.floor(Date.now() / 1000), (prevVersion?.created_at ?? 0) + 1),
     tags: [["d", dTag]],
     content: encrypted,
   };
@@ -741,10 +962,11 @@ export async function publishGroupContent(
   }
   const previous =
     kind === PAGES_KINDS.richDocument ? await readOwnRichBody(rootAddress(owner, d, kind)) : undefined;
+  const prevVersion = await fetchNewestDocumentEvent(owner, d);
   const body = await encodeBody(kind, { content }, previous);
   const signed = await signer.signEvent({
     kind,
-    created_at: Math.floor(Date.now() / 1000),
+    created_at: Math.max(Math.floor(Date.now() / 1000), (prevVersion?.created_at ?? 0) + 1),
     tags: contentTags(d, viewKey),
     content: await encryptWithViewKey(viewKey, body.content),
   });

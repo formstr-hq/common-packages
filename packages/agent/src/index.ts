@@ -1,4 +1,4 @@
-export { toolRegistry } from "./tools";
+export { toolRegistry, TOOL_MODULES } from "./tools";
 export type { ToolDef, ToolEntry, ToolCtx, ToolModule } from "./tools/types";
 export type { ToolResult } from "./result";
 export { ok, fail, table } from "./result";

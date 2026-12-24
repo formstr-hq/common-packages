@@ -38,7 +38,10 @@ async function runServer(cli: ReturnType<typeof parseCli>): Promise<void> {
     `formstr-mcp: signed in as ${account.npub} (${account.method}), ` +
       `gated writes ${cfg.allowWrites ? "ENABLED" : "disabled (creates always on)"}`,
   );
-  await startStdio({ allowWrites: cfg.allowWrites });
+  await startStdio({
+    allowWrites: cfg.allowWrites,
+    ...(cfg.modules ? { modules: cfg.modules } : {}),
+  });
   console.error("formstr-mcp: server running on stdio");
 }
 

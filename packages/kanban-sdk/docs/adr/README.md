@@ -11,3 +11,4 @@ explain choices the spec text does not, and supersede it where they say so.
 | [0001](0001-invitation-wrap-kind.md) | Invitation wraps are kind 1059, typed by `["k","1053"]` |
 | [0002](0002-invitation-dismissal.md) | Dismissal deletes the wrap with its own ephemeral key |
 | [0003](0003-removal-notice.md) | The kind-84 removal notice carries only a blinded pointer |
+| [0004](0004-team-boards.md) | Team boards: several admins, cheap key changes, a key per computer |

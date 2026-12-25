@@ -1,6 +1,6 @@
 import type { Event } from "nostr-tools";
 
-import { boardCoordinate, mergeTags, withOriginalAuthor } from "../codec/board";
+import { boardCoordinate, mergeTags, withExtraTags, withOriginalAuthor } from "../codec/board";
 import {
   CARD_MANAGED_TAGS,
   PRIVATE_CARD_MANAGED_TAGS,
@@ -9,15 +9,17 @@ import {
   parsePrivateCard,
   parsePublicCard,
 } from "../codec/card";
+import { mergeCardVersions, stampChanges, type CardVersion } from "../codec/cardMerge";
 import { computeRank } from "../codec/rank";
 import { NotAMaintainerError, NotEventAuthorError, type KanbanCtx } from "../contracts";
 import { blindedPointer } from "../crypto/blindedPointer";
 import { decryptWithViewKey, encryptWithViewKey, viewKeyFromNsec } from "../crypto/viewKey";
-import { newestByDTag, nextCreatedAt } from "../discovery/dedupe";
+import { newestByDTag, nextCreatedAt, supersedes } from "../discovery/dedupe";
 import { collectDeleted, isDeleted } from "../discovery/deletions";
+import { queryAll, spreadCreatedAt } from "../discovery/queryAll";
 import { KANBAN_KINDS } from "../kinds";
 import type { CardDraft, KanbanBoard, KanbanCard } from "../types";
-import { canEditCards } from "./access";
+import { canEditCards, cardWriters, personOf } from "./access";
 import { resolveBoardViewKey } from "./boards";
 
 const coordinateOf = (event: Event): string =>
@@ -70,7 +72,11 @@ export async function createCard(
     rank = computeRank(columnRanks, columnRanks.length);
   }
 
-  const tags = buildPublicCardTags(draft, crypto.randomUUID(), boardCoordinate(board), rank);
+  const tags = withExtraTags(
+    buildPublicCardTags(draft, crypto.randomUUID(), boardCoordinate(board), rank),
+    draft.extraTags,
+    CARD_MANAGED_TAGS,
+  );
   return publishCard(ctx, tags, nextCreatedAt());
 }
 
@@ -100,6 +106,7 @@ export async function updateCard(
     buildPublicCardTags(draft, card.id, card.boardCoordinate, rank),
     CARD_MANAGED_TAGS,
   );
+  tags = withExtraTags(tags, changes.extraTags, CARD_MANAGED_TAGS);
   if (editor !== card.authorPubkey) tags = withOriginalAuthor(tags, card.authorPubkey);
   return publishCard(ctx, tags, nextCreatedAt(card.createdAt));
 }
@@ -128,7 +135,7 @@ export async function moveCard(
 
 export async function fetchCards(ctx: KanbanCtx, board: KanbanBoard): Promise<KanbanCard[]> {
   const coordinate = boardCoordinate(board);
-  const events = await ctx.runtime.querySync(ctx.relays, {
+  const events = await queryAll(ctx.runtime, ctx.relays, {
     kinds: [KANBAN_KINDS.publicCard],
     "#a": [coordinate],
   });
@@ -137,7 +144,7 @@ export async function fetchCards(ctx: KanbanCtx, board: KanbanBoard): Promise<Ka
   const allowed = new Set([board.pubkey, ...board.admins, ...board.participants]);
   const authored = events.filter((event) => allowed.has(event.pubkey));
 
-  const deletions = await ctx.runtime.querySync(ctx.relays, {
+  const deletions = await queryAll(ctx.runtime, ctx.relays, {
     kinds: [KANBAN_KINDS.deletion],
     authors: [...allowed],
   });
@@ -205,13 +212,18 @@ export async function createPrivateCard(
     rank = computeRank(columnRanks, columnRanks.length);
   }
 
-  const inner = buildPrivateCardTags(draft, crypto.randomUUID(), boardCoordinate(board), rank);
+  const createdAt = nextCreatedAt();
+  const inner = withExtraTags(
+    buildPrivateCardTags(draft, draft.id ?? crypto.randomUUID(), boardCoordinate(board), rank),
+    draft.extraTags,
+    PRIVATE_CARD_MANAGED_TAGS,
+  );
   return publishPrivateCard(
     ctx,
-    inner,
+    [...inner, ["created", String(createdAt)]],
     boardPointer(board, viewKeyNsec),
     viewKeyNsec,
-    nextCreatedAt(),
+    createdAt,
   );
 }
 
@@ -234,34 +246,121 @@ export async function updatePrivateCard(
     );
   }
 
-  // The board's existing key, never a fresh one: re-keying here would encrypt the
-  // card away from every other member of the board.
   const viewKeyNsec = await resolveBoardViewKey(ctx, board);
+  const current = await latestVersion(ctx, board, viewKeyNsec, card);
 
   const draft: CardDraft = {
-    title: changes.title ?? card.title,
-    description: changes.description ?? card.description,
-    status: changes.status ?? card.status,
-    attachments: changes.attachments ?? card.attachments,
-    assignees: changes.assignees ?? card.assignees,
-    labels: changes.labels ?? card.labels,
-    links: changes.links ?? card.links,
+    title: changes.title ?? current.title,
+    description: changes.description ?? current.description,
+    status: changes.status ?? current.status,
+    attachments: changes.attachments ?? current.attachments,
+    assignees: changes.assignees ?? current.assignees,
+    labels: changes.labels ?? current.labels,
+    links: changes.links ?? current.links,
   };
-  const rank = changes.rank ?? card.rank;
+  const rank = changes.rank ?? current.rank;
 
-  let inner = mergeTags(
-    card.rawTags,
-    buildPrivateCardTags(draft, card.id, card.boardCoordinate, rank),
+  const inner = withExtraTags(
+    mergeTags(
+      current.rawTags,
+      buildPrivateCardTags(draft, card.id, card.boardCoordinate, rank),
+      PRIVATE_CARD_MANAGED_TAGS,
+    ),
+    changes.extraTags,
     PRIVATE_CARD_MANAGED_TAGS,
   );
-  if (editor !== card.authorPubkey) inner = withOriginalAuthor(inner, card.authorPubkey);
+  return republish(ctx, board, viewKeyNsec, current, inner, editor);
+}
 
+/**
+ * The card as it is on the relays now, merged with the copy the caller has.
+ *
+ * Read again before every write. A relay keeps one version per key, so writing
+ * from an old copy would replace this account's own newer changes, made on
+ * another device, and merging can't bring back what no longer exists.
+ */
+async function latestVersion(
+  ctx: KanbanCtx,
+  board: KanbanBoard,
+  viewKeyNsec: string,
+  card: KanbanCard,
+): Promise<KanbanCard> {
+  const versions = (await fetchVersions(ctx, board, viewKeyNsec, card.id)).get(card.id) ?? [];
+  if (!versions.some((v) => v.id === card.eventId)) versions.push(asVersion(card));
+  return cardOf(versions) ?? card;
+}
+
+/** Pointer to key, for every key we hold: a team board's older cards stay under older keys. */
+export function pointerKeys(board: KanbanBoard, viewKeyNsec: string): Map<string, string> {
+  const keys = new Set([viewKeyNsec, ...(board.team?.keys ?? [])]);
+  return new Map([...keys].map((nsec) => [boardPointer(board, nsec), nsec]));
+}
+
+/** The key an event says it's under. Throws if we don't hold it. */
+export function keyFor(keys: Map<string, string>, event: Event): string {
+  const key = keys.get(event.tags.find((t) => t[0] === "b")?.[1] ?? "");
+  if (!key) throw new Error("Not under a key we hold");
+  return key;
+}
+
+/**
+ * Sign again, under the current key, the cards that depend on someone who left.
+ * Only signers on the board count, so without this their cards would vanish and
+ * their changes to other people's would come undone.
+ */
+export async function adoptCards(
+  ctx: KanbanCtx,
+  board: KanbanBoard,
+  cards: KanbanCard[],
+  leaving: Set<string>,
+): Promise<void> {
+  const editor = await (await ctx.getSigner()).getPublicKey();
+  const viewKeyNsec = await resolveBoardViewKey(ctx, board);
+  const theirs = cards.filter(
+    (card) =>
+      leaving.has(card.pubkey) || Object.values(card.changedBy ?? {}).some((p) => leaving.has(p)),
+  );
+  for (const [i, card] of theirs.entries()) {
+    const inner =
+      card.authorPubkey === editor
+        ? card.rawTags
+        : withOriginalAuthor(card.rawTags, card.authorPubkey);
+    const createdAt = nextCreatedAt(card.createdAt) + spreadCreatedAt(i);
+    await publishPrivateCard(
+      ctx,
+      stampChanges(card.rawTags, inner, createdAt, editor),
+      boardPointer(board, viewKeyNsec),
+      viewKeyNsec,
+      createdAt,
+    );
+  }
+}
+
+const asVersion = (card: KanbanCard): CardVersion => ({
+  id: card.eventId,
+  pubkey: card.pubkey,
+  created_at: card.createdAt,
+  inner: card.rawTags,
+});
+
+/** Sign a changed payload over `current`, saying which fields changed. */
+function republish(
+  ctx: KanbanCtx,
+  board: KanbanBoard,
+  viewKeyNsec: string,
+  current: KanbanCard,
+  inner: string[][],
+  editor: string,
+): Promise<KanbanCard> {
+  const next =
+    editor === current.authorPubkey ? inner : withOriginalAuthor(inner, current.authorPubkey);
+  const createdAt = nextCreatedAt(current.createdAt);
   return publishPrivateCard(
     ctx,
-    inner,
+    stampChanges(current.rawTags, next, createdAt, editor),
     boardPointer(board, viewKeyNsec),
     viewKeyNsec,
-    nextCreatedAt(card.createdAt),
+    createdAt,
   );
 }
 
@@ -292,97 +391,97 @@ export async function movePrivateCard(
  *   1. decrypt under the board key — a failure means the writer had no key
  *   2. inner `a` must equal this board's coordinate — blocks cross-posting
  *   3. author must be the board owner or a maintainer — blocks card injection
- *   4. resolve one version per `d` by NIP-01 rules — newest, ties by lowest id
+ *   4. merge everyone's versions of each `d`, field by field (codec/cardMerge)
  *
  * One relay-side filter on `b`, one on deletions. No client-side scan of a
  * global kind, and no signer round trip per card.
  */
-export async function fetchPrivateCards(
+export async function fetchPrivateCards(ctx: KanbanCtx, board: KanbanBoard): Promise<KanbanCard[]> {
+  const viewKeyNsec = await resolveBoardViewKey(ctx, board);
+  const cards: KanbanCard[] = [];
+  for (const versions of (await fetchVersions(ctx, board, viewKeyNsec)).values()) {
+    const card = cardOf(versions);
+    if (card) cards.push({ ...card, authorPubkey: personOf(board, card.authorPubkey) });
+  }
+  // Two cards added at once get the same rank; the id keeps everyone's order the same.
+  return cards.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1));
+}
+
+/** Every usable version of the board's cards (or of one), by the card's `d`. */
+async function fetchVersions(
   ctx: KanbanCtx,
   board: KanbanBoard,
-): Promise<KanbanCard[]> {
-  const viewKeyNsec = await resolveBoardViewKey(ctx, board);
+  viewKeyNsec: string,
+  cardId?: string,
+): Promise<Map<string, CardVersion[]>> {
   const coordinate = boardCoordinate(board);
+  const keys = pointerKeys(board, viewKeyNsec);
+  const versions = new Map<string, CardVersion[]>();
 
-  const events = await ctx.runtime.querySync(ctx.relays, {
+  const events = await queryAll(ctx.runtime, ctx.relays, {
     kinds: [KANBAN_KINDS.privateCard],
-    "#b": [boardPointer(board, viewKeyNsec)],
+    "#b": [...keys.keys()],
+    ...(cardId === undefined ? {} : { "#d": [cardId] }),
   });
-  if (events.length === 0) return [];
-
-  const allowed = new Set([board.pubkey, ...board.admins, ...board.participants]);
+  const allowed = cardWriters(board);
   const authored = events.filter((event) => allowed.has(event.pubkey));
-  if (authored.length === 0) return [];
+  if (authored.length === 0) return versions;
 
-  const deletions = await ctx.runtime.querySync(ctx.relays, {
-    kinds: [KANBAN_KINDS.deletion],
-    authors: [...allowed],
-  });
-  const deleted = collectDeleted(deletions);
-  const live = authored.filter((event) => !isDeleted(event, deleted, coordinateOf));
+  const deleted = collectDeleted(
+    await queryAll(ctx.runtime, ctx.relays, {
+      kinds: [KANBAN_KINDS.deletion],
+      authors: [...allowed],
+    }),
+  );
 
-  // Decrypt before resolving: the `a` check needs plaintext, and a payload that
-  // fails it must not be allowed to win its `d` group and hide the real card.
-  const decrypted = new Map<string, string[][]>();
-  const usable: Event[] = [];
-  for (const event of live) {
+  for (const event of authored) {
+    if (isDeleted(event, deleted, coordinateOf)) continue;
+    // Decrypt before merging: the `a` check needs plaintext, and a payload that
+    // fails it must not get to change the real card.
     try {
-      const payload = JSON.parse(await decryptWithViewKey(viewKeyNsec, event.content)) as unknown;
-      if (!Array.isArray(payload)) continue;
-      const inner = payload as string[][];
-      if (inner.find((t) => t[0] === "a")?.[1] !== coordinate) continue;
-      decrypted.set(event.id, inner);
-      usable.push(event);
+      const inner = JSON.parse(
+        await decryptWithViewKey(keyFor(keys, event), event.content),
+      ) as unknown;
+      if (!Array.isArray(inner)) continue;
+      const tags = inner as string[][];
+      if (tags.find((t) => t[0] === "a")?.[1] !== coordinate) continue;
+      const dTag = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+      if (tags.find((t) => t[0] === "d")?.[1] !== dTag) continue;
+      const version = {
+        id: event.id,
+        pubkey: event.pubkey,
+        created_at: event.created_at,
+        inner: tags,
+      };
+      versions.set(dTag, [...(versions.get(dTag) ?? []), version]);
     } catch {
       continue;
     }
   }
-
-  const cards: KanbanCard[] = [];
-  for (const event of resolveWithRotation(usable, (e) => decrypted.get(e.id)!).values()) {
-    const card = parsePrivateCard(event, decrypted.get(event.id)!);
-    if (card) cards.push(card);
-  }
-  return cards.sort((a, b) => a.rank - b.rank);
+  return versions;
 }
 
-/**
- * NIP-01 resolution per `d`, with the rotation exception of doc 05 §7 step 4.
- *
- * A rotation republishes other people's cards under the rotator's pubkey, so two
- * coordinates end up sharing a `d`: the real author's, and the rotator's copy
- * carrying `rotated-author`. Resolving those by `created_at` alone hands the card
- * to whoever wrote last, so its displayed authorship flips on every edit. A
- * version signed by the recorded original author therefore wins outright; only
- * when no such version exists does newest-wins decide.
- *
- * Exported because comments resolve by exactly the same rules (doc 05 §5b).
- */
-export function resolveWithRotation(
-  events: Event[],
-  innerOf: (event: Event) => string[][],
-): Map<string, Event> {
-  const byDTag = new Map<string, Event[]>();
-  for (const event of events) {
-    const dTag = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
-    const bucket = byDTag.get(dTag) ?? [];
-    bucket.push(event);
-    byDTag.set(dTag, bucket);
+/** The card its versions add up to. */
+function cardOf(versions: CardVersion[]): KanbanCard | null {
+  const merged = mergeCardVersions(latestPerSigner(versions));
+  if (!merged) return null;
+  const { newest, inner, changedBy } = merged;
+  const dTag = inner.find((t) => t[0] === "d")?.[1] ?? "";
+  const card = parsePrivateCard(
+    { ...newest, kind: KANBAN_KINDS.privateCard, tags: [["d", dTag]], content: "", sig: "" },
+    inner,
+  );
+  return card && { ...card, changedBy };
+}
+
+/** Relays that missed an edit still serve the signer's older version. NIP-01 says which counts. */
+function latestPerSigner(versions: CardVersion[]): CardVersion[] {
+  const latest = new Map<string, CardVersion>();
+  for (const version of versions) {
+    const previous = latest.get(version.pubkey);
+    if (!previous || supersedes(version, previous)) latest.set(version.pubkey, version);
   }
-
-  const resolved = new Map<string, Event>();
-  for (const [dTag, bucket] of byDTag) {
-    const rotatedAuthor = bucket
-      .map((event) => innerOf(event).find((t) => t[0] === "rotated-author")?.[1])
-      .find((value): value is string => value !== undefined);
-
-    const authored = rotatedAuthor ? bucket.filter((event) => event.pubkey === rotatedAuthor) : [];
-
-    const candidates = authored.length > 0 ? authored : bucket;
-    const winner = newestByDTag(candidates).get(dTag);
-    if (winner) resolved.set(dTag, winner);
-  }
-  return resolved;
+  return [...latest.values()];
 }
 
 /**
@@ -409,20 +508,20 @@ export async function binCard(
     );
   }
 
-  let tags = card.rawTags.filter((t) => t[0] !== "binned");
-  if (binned) tags = [...tags, ["binned"]];
-  if (editor !== card.authorPubkey) tags = withOriginalAuthor(tags, card.authorPubkey);
+  const binTags = (tags: string[][]) => {
+    const rest = tags.filter((t) => t[0] !== "binned");
+    return binned ? [...rest, ["binned"]] : rest;
+  };
 
-  if (!card.isPrivate) return publishCard(ctx, tags, nextCreatedAt(card.createdAt));
+  if (!card.isPrivate) {
+    let tags = binTags(card.rawTags);
+    if (editor !== card.authorPubkey) tags = withOriginalAuthor(tags, card.authorPubkey);
+    return publishCard(ctx, tags, nextCreatedAt(card.createdAt));
+  }
 
   const viewKeyNsec = await resolveBoardViewKey(ctx, board);
-  return publishPrivateCard(
-    ctx,
-    tags,
-    boardPointer(board, viewKeyNsec),
-    viewKeyNsec,
-    nextCreatedAt(card.createdAt),
-  );
+  const current = await latestVersion(ctx, board, viewKeyNsec, card);
+  return republish(ctx, board, viewKeyNsec, current, binTags(current.rawTags), editor);
 }
 
 /**

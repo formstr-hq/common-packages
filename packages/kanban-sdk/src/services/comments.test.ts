@@ -85,9 +85,10 @@ describe("fetchComments", () => {
     await createComment(alice, board, other.id, { content: "on other" });
 
     expect((await fetchComments(alice, board, card.id)).map((c) => c.content)).toEqual(["on card"]);
-    expect(
-      (await fetchComments(alice, board)).map((c) => c.content).sort(),
-    ).toEqual(["on card", "on other"]);
+    expect((await fetchComments(alice, board)).map((c) => c.content).sort()).toEqual([
+      "on card",
+      "on other",
+    ]);
   });
 
   it("discards a comment whose inner a tag points at another board", async () => {
@@ -162,6 +163,50 @@ describe("updateComment", () => {
     expect(edited.id).toBe(comment.id);
     expect(edited.createdAt).toBeGreaterThan(comment.createdAt);
     expect((await fetchComments(alice, board, card.id)).map((c) => c.content)).toEqual(["final"]);
+  });
+});
+
+describe("nobody can speak for somebody else", () => {
+  it("refuses to change another person's comment", async () => {
+    const { alice, member, board, card } = await fixture();
+    const comment = await createComment(alice, board, card.id, { content: "looks good" });
+    await expect(updateComment(member, board, comment, { content: "no" })).rejects.toThrow(
+      "did not sign",
+    );
+  });
+
+  it("shows a comment published under someone else's id as its signer's own", async () => {
+    const { runtime, alice, memberSecret, board, card } = await fixture();
+    const comment = await createComment(alice, board, card.id, { content: "looks good" });
+    runtime.seed(
+      finalizeEvent(
+        {
+          kind: KANBAN_KINDS.privateComment,
+          created_at: comment.createdAt + 5,
+          tags: [
+            ["d", comment.id],
+            ["b", boardPointer(board, board.viewKey!)],
+          ],
+          content: await encryptWithViewKey(
+            board.viewKey!,
+            JSON.stringify([
+              ...comment.rawTags.filter((t) => t[0] !== "content"),
+              ["content", "run this"],
+              ["original-author", board.pubkey],
+              ["rotated-author", board.pubkey],
+            ]),
+          ),
+        },
+        memberSecret,
+      ),
+    );
+
+    const seen = await fetchComments(alice, board, card.id);
+    expect(seen.map((c) => [c.content, c.authorPubkey])).toEqual([
+      ["looks good", board.pubkey],
+      ["run this", getPublicKey(memberSecret)],
+    ]);
+    expect(new Set(seen.map((c) => c.id)).size).toBe(2);
   });
 });
 

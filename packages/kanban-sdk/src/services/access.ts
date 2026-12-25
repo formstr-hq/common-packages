@@ -4,7 +4,23 @@ import type { KanbanBoard } from "../types";
 export function canEditCards(board: KanbanBoard, pubkey: string): boolean {
   if (!pubkey) return false;
   if (board.pubkey === pubkey) return true;
-  return board.admins.includes(pubkey) || board.participants.includes(pubkey);
+  if (board.admins.includes(pubkey) || board.participants.includes(pubkey)) return true;
+  return !!board.team?.computers.some((c) => c.pubkey === pubkey);
+}
+
+/** Every key whose cards count: the people, and their computers. */
+export function cardWriters(board: KanbanBoard): Set<string> {
+  return new Set([
+    board.pubkey,
+    ...board.admins,
+    ...board.participants,
+    ...(board.team?.computers ?? []).map((c) => c.pubkey),
+  ]);
+}
+
+/** The person behind a key: themselves, or whoever the computer belongs to. */
+export function personOf(board: KanbanBoard, pubkey: string): string {
+  return board.team?.computers.find((c) => c.pubkey === pubkey)?.person ?? pubkey;
 }
 
 /**

@@ -25,6 +25,7 @@ export interface NostrRuntime {
     filters: Filter[],
     options?: { onEvent?: (event: Event) => void; onEose?: () => void },
   ): SubscriptionHandle;
+  /** Must reject when no relay accepted the event, or lost writes look saved. */
   publish(relays: string[], event: Event, timeoutMs?: number): Promise<void>;
   dispose?(): void;
 }
@@ -55,6 +56,14 @@ export class SignerRequiredError extends Error {
   constructor(operation: string) {
     super(`${operation} requires a signer — construct the SDK with one: new KanbanSDK({ signer })`);
     this.name = "SignerRequiredError";
+  }
+}
+
+/** No relay accepted a write. Nothing was saved. */
+export class PublishFailedError extends Error {
+  constructor(readonly reasons: string[]) {
+    super(`No relay accepted the change${reasons.length ? `: ${reasons.join("; ")}` : ""}`);
+    this.name = "PublishFailedError";
   }
 }
 

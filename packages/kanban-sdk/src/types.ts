@@ -49,6 +49,22 @@ export interface KanbanBoard {
   rawTags: string[][];
   /** Private boards only: the board view key as an `nsec`, when known. */
   viewKey?: string;
+  /** Team boards opened with `openTeam`: what reading and writing cards needs. */
+  team?: {
+    /** The board's first key, which its invitations carry. `viewKey` is the current one. */
+    firstKey: string;
+    /** Where the board's changes are kept. */
+    relay: string;
+    /** Every key we hold, oldest first. Older cards are still under older keys. */
+    keys: string[];
+    /** Computers that may work on cards for the person they belong to. */
+    computers: { pubkey: string; person: string; name: string }[];
+    /** Somebody who left holds the current key. An admin's app should call `renewTeamKey`. */
+    needsKey: boolean;
+    /** False once we've been removed, or before our newest key has arrived. */
+    hasCurrentKey: boolean;
+    lastChange: number;
+  };
   /** Relay that accepted the board event, stored alongside the ref in a board list. */
   relayHint?: string;
 }
@@ -84,6 +100,17 @@ export interface KanbanCard {
   trackedKind?: number;
   trackedRef?: TrackedRef;
   rawTags: string[][];
+  /**
+   * Private cards only: when the card was first written. `createdAt` is the
+   * newest version's and moves with every edit. Unset on cards older than this field.
+   */
+  firstCreatedAt?: number;
+  /**
+   * Private cards only: the key that signed the current value of each field, by
+   * tag name (`place` is column and rank). Unlike `authorPubkey`, which any
+   * editor could have written, these are checked signatures.
+   */
+  changedBy?: Record<string, string>;
 }
 
 export interface BoardDraft {
@@ -106,6 +133,8 @@ export interface BoardDraft {
 }
 
 export interface CardDraft {
+  /** The new card's id. Made up if not given; ignored on an update. */
+  id?: string;
   title: string;
   description?: string;
   status?: string;
@@ -114,6 +143,13 @@ export interface CardDraft {
   assignees?: string[];
   labels?: string[];
   links?: CardLink[];
+  /**
+   * The host app's own tags. Written as they are and never interpreted; read
+   * them back from `rawTags`. On a private card they're encrypted with the rest.
+   * An update replaces the tags with the names given and keeps the others; a
+   * name on its own (`["x"]`) removes them.
+   */
+  extraTags?: string[][];
 }
 
 export type BoardRole = "owner" | "admin" | "participant";
@@ -183,7 +219,11 @@ export interface KanbanComment {
 }
 
 export interface CommentDraft {
+  /** The new comment's id. Made up if not given; ignored on an update. */
+  id?: string;
   content: string;
   mentions?: string[];
   replyTo?: string;
+  /** The host app's own tags; see `CardDraft.extraTags`. */
+  extraTags?: string[][];
 }

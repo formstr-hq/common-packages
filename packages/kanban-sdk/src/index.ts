@@ -4,6 +4,7 @@ export * from "./types";
 export {
   BoardNotFoundError,
   NotAMaintainerError,
+  PublishFailedError,
   NotAnAdminError,
   InvitationVerificationError,
   NotBoardOwnerError,
@@ -37,6 +38,7 @@ export {
 } from "./codec/card";
 export { RANK_STEP, computeRank, needsRebalance, rebalance } from "./codec/rank";
 export { newestByDTag, nextCreatedAt, supersedes } from "./discovery/dedupe";
+export { queryAll } from "./discovery/queryAll";
 export { collectDeleted, isDeleted, type DeletedSet } from "./discovery/deletions";
 export { normalizeRelayList, normalizeRelayUrl, parseRelayList } from "./discovery/relays";
 export { canAdminister, canEditCards } from "./services/cards";
@@ -104,6 +106,17 @@ export { fetchRelayListsForPubkeys, getInvitationInboxRelays } from "./discovery
 export { buildInvitationRumorTags, parseInvitationRumor } from "./codec/invitation";
 export { COMMENT_MANAGED_TAGS, buildCommentTags, parseComment } from "./codec/comment";
 export { canComment } from "./services/comments";
-export { resolveWithRotation } from "./services/cards";
+export { mergeCardVersions, type CardVersion, type MergedCard } from "./codec/cardMerge";
 export { fetchRemovalNotices } from "./services/members";
 export type { BoardMember, RemovalNotice, RemovalResult, RotationResult } from "./services/members";
+
+// Team boards.
+export {
+  foldTeam,
+  teamRole,
+  type TeamComputer,
+  type TeamEvent,
+  type TeamRoster,
+} from "./codec/team";
+export { isTeamBoard, type TeamChange } from "./services/team";
+export { personOf } from "./services/access";

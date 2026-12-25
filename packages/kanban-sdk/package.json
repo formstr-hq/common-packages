@@ -1,6 +1,6 @@
 {
   "name": "@formstr/kanban-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Headless TypeScript SDK for Nostr Kanban boards (NIP-100) \u2014 interoperable with kanbanstr.com",
   "license": "MIT",
   "type": "module",

@@ -1,6 +1,7 @@
 import {
   SignerRequiredError,
   ViewKeyRequiredError,
+  type SubscriptionHandle,
   type KanbanCtx,
   type KanbanSigner,
   type NostrRuntime,
@@ -14,6 +15,7 @@ import * as cards from "./services/cards";
 import * as comments from "./services/comments";
 import * as invitations from "./services/invitations";
 import * as members from "./services/members";
+import * as team from "./services/team";
 import type {
   BoardDraft,
   BoardInvitation,
@@ -275,4 +277,33 @@ export class KanbanSDK {
     return comments.deleteComment(this.ctx, comment);
   }
 
+  // ── Team boards ───────────────────────────────────────
+
+  /** A private board run by several people. `relay` keeps its changes in one order. */
+  createTeamBoard(draft: BoardDraft, relay?: string): Promise<KanbanBoard> {
+    return team.createTeamBoard(this.ctx, draft, relay);
+  }
+
+  /** `firstKey` is the key from the invitation. Null if it doesn't open the board. */
+  openTeam(coordinate: string, firstKey: string): Promise<KanbanBoard | null> {
+    return team.openTeam(this.ctx, coordinate, firstKey);
+  }
+
+  refreshTeam(board: KanbanBoard): Promise<KanbanBoard> {
+    return team.refreshTeam(this.ctx, board);
+  }
+
+  /** Add or remove people and computers, or change the title and columns. */
+  changeTeam(board: KanbanBoard, change: team.TeamChange, message?: string): Promise<KanbanBoard> {
+    return team.changeTeam(this.ctx, board, change, message);
+  }
+
+  /** For an admin's app to call when `board.team.needsKey`. */
+  renewTeamKey(board: KanbanBoard): Promise<KanbanBoard> {
+    return team.renewTeamKey(this.ctx, board);
+  }
+
+  watchTeam(board: KanbanBoard, onChange: () => void): SubscriptionHandle {
+    return team.watchTeam(this.ctx, board, onChange);
+  }
 }

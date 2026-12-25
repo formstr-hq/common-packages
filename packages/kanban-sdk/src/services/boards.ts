@@ -270,12 +270,13 @@ async function publishPrivateBoard(
 export async function createPrivateBoard(
   ctx: KanbanCtx,
   draft: BoardDraft,
+  extraTags: string[][] = [],
 ): Promise<{ board: KanbanBoard; list: KanbanBoardList }> {
   const viewKey = draft.viewKey ? viewKeyFromNsec(draft.viewKey) : generateViewKey();
   // Random, never derived: a `d` tag is public and permanent, and a derived one
   // would let an observer confirm a guessed title by brute-forcing created_at.
   const dTag = crypto.randomUUID();
-  const inner = buildPrivateBoardTags(draft, dTag);
+  const inner = [...buildPrivateBoardTags(draft, dTag), ...extraTags];
 
   const board = await publishPrivateBoard(ctx, inner, dTag, viewKey.nsec, nextCreatedAt());
   board.relayHint = ctx.relays[0] ?? "";

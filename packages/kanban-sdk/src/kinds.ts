@@ -43,6 +43,11 @@ export const KANBAN_KINDS = {
    */
   inviteWrapType: 1053,
   inviteRumor: 53,
+  /**
+   * One change to a team board: who is on it, its key, its title. A regular
+   * event, never replaced, so every change keeps its own date (codec/team).
+   */
+  teamChange: 2307,
   membershipRemoval: 84,
 
   // Borrowed from other NIPs

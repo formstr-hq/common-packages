@@ -1,15 +1,17 @@
 import type { Event } from "nostr-tools";
 
-import { boardCoordinate, mergeTags, withOriginalAuthor } from "../codec/board";
+import { boardCoordinate, mergeTags, withExtraTags } from "../codec/board";
 import { COMMENT_MANAGED_TAGS, buildCommentTags, parseComment } from "../codec/comment";
 import { NotEventAuthorError, type KanbanCtx } from "../contracts";
 import { decryptWithViewKey, encryptWithViewKey } from "../crypto/viewKey";
-import { nextCreatedAt } from "../discovery/dedupe";
+import { nextCreatedAt, supersedes } from "../discovery/dedupe";
 import { collectDeleted, isDeleted } from "../discovery/deletions";
+import { queryAll, spreadCreatedAt } from "../discovery/queryAll";
 import { KANBAN_KINDS } from "../kinds";
 import type { CommentDraft, KanbanBoard, KanbanComment } from "../types";
 import { resolveBoardViewKey } from "./boards";
-import { boardPointer, resolveWithRotation } from "./cards";
+import { cardWriters, personOf } from "./access";
+import { boardPointer, keyFor, pointerKeys } from "./cards";
 
 const coordinateOf = (event: Event): string =>
   `${event.kind}:${event.pubkey}:${event.tags.find((t) => t[0] === "d")?.[1] ?? ""}`;
@@ -25,6 +27,7 @@ export function canComment(board: KanbanBoard, pubkey: string): boolean {
   return (
     board.admins.includes(pubkey) ||
     board.participants.includes(pubkey) ||
+    !!board.team?.computers.some((c) => c.pubkey === pubkey) ||
     board.legacyViewers.includes(pubkey)
   );
 }
@@ -74,7 +77,11 @@ export async function createComment(
   await assertCommenter(ctx, board);
   const viewKeyNsec = await resolveBoardViewKey(ctx, board);
 
-  const inner = buildCommentTags(draft, crypto.randomUUID(), boardCoordinate(board), cardId);
+  const inner = withExtraTags(
+    buildCommentTags(draft, draft.id ?? crypto.randomUUID(), boardCoordinate(board), cardId),
+    draft.extraTags,
+    COMMENT_MANAGED_TAGS,
+  );
   return publishComment(ctx, inner, boardPointer(board, viewKeyNsec), viewKeyNsec, nextCreatedAt());
 }
 
@@ -85,6 +92,13 @@ export async function updateComment(
   changes: Partial<CommentDraft>,
 ): Promise<KanbanComment> {
   const editor = await assertCommenter(ctx, board);
+  // Only its author can change what a comment says.
+  if (editor !== comment.authorPubkey && editor !== comment.pubkey) {
+    throw new NotEventAuthorError(
+      editor,
+      `${KANBAN_KINDS.privateComment}:${comment.authorPubkey}:${comment.id}`,
+    );
+  }
   const viewKeyNsec = await resolveBoardViewKey(ctx, board);
 
   const draft: CommentDraft = {
@@ -93,12 +107,15 @@ export async function updateComment(
     replyTo: changes.replyTo ?? comment.replyTo,
   };
 
-  let inner = mergeTags(
-    comment.rawTags,
-    buildCommentTags(draft, comment.id, comment.boardCoordinate, comment.cardId),
+  const inner = withExtraTags(
+    mergeTags(
+      comment.rawTags,
+      buildCommentTags(draft, comment.id, comment.boardCoordinate, comment.cardId),
+      COMMENT_MANAGED_TAGS,
+    ),
+    changes.extraTags,
     COMMENT_MANAGED_TAGS,
   );
-  if (editor !== comment.authorPubkey) inner = withOriginalAuthor(inner, comment.authorPubkey);
 
   return publishComment(
     ctx,
@@ -122,55 +139,95 @@ export async function fetchComments(
   const viewKeyNsec = await resolveBoardViewKey(ctx, board);
   const coordinate = boardCoordinate(board);
 
-  const events = await ctx.runtime.querySync(ctx.relays, {
+  const keys = pointerKeys(board, viewKeyNsec);
+  const events = await queryAll(ctx.runtime, ctx.relays, {
     kinds: [KANBAN_KINDS.privateComment],
-    "#b": [boardPointer(board, viewKeyNsec)],
+    "#b": [...keys.keys()],
   });
-  if (events.length === 0) return [];
 
-  const allowed = new Set([
-    board.pubkey,
-    ...board.admins,
-    ...board.participants,
-    ...board.legacyViewers,
-  ]);
+  const allowed = new Set([...cardWriters(board), ...board.legacyViewers]);
   const authored = events.filter((event) => allowed.has(event.pubkey));
   if (authored.length === 0) return [];
 
-  const deletions = await ctx.runtime.querySync(ctx.relays, {
-    kinds: [KANBAN_KINDS.deletion],
-    authors: [...allowed],
-  });
-  const deleted = collectDeleted(deletions);
-  const live = authored.filter((event) => !isDeleted(event, deleted, coordinateOf));
+  const deleted = collectDeleted(
+    await queryAll(ctx.runtime, ctx.relays, {
+      kinds: [KANBAN_KINDS.deletion],
+      authors: [...allowed],
+    }),
+  );
 
-  const decrypted = new Map<string, string[][]>();
-  const usable: Event[] = [];
-  for (const event of live) {
+  // Newest version per comment AND author. Anyone with the key can publish under
+  // somebody else's `d`; that makes a comment of their own, never a new version
+  // of the original.
+  const newest = new Map<string, { event: Event; comment: KanbanComment }>();
+  for (const event of authored) {
+    if (isDeleted(event, deleted, coordinateOf)) continue;
+    let inner: string[][];
     try {
-      const payload = JSON.parse(await decryptWithViewKey(viewKeyNsec, event.content)) as unknown;
+      const payload = JSON.parse(
+        await decryptWithViewKey(keyFor(keys, event), event.content),
+      ) as unknown;
       if (!Array.isArray(payload)) continue;
-      const inner = payload as string[][];
-      if (inner.find((t) => t[0] === "a")?.[1] !== coordinate) continue;
-      decrypted.set(event.id, inner);
-      usable.push(event);
+      inner = payload as string[][];
     } catch {
       continue;
     }
+    if (inner.find((t) => t[0] === "a")?.[1] !== coordinate) continue;
+    const comment = parseComment(event, inner);
+    if (!comment) continue;
+    comment.authorPubkey = commentAuthor(board, event, inner);
+    comment.rotated = comment.authorPubkey !== personOf(board, event.pubkey);
+    // Signed again later, but it's as old as it was.
+    const written = Number.parseInt(inner.find((t) => t[0] === "written")?.[1] ?? "", 10);
+    if (comment.rotated && written < event.created_at) comment.createdAt = written;
+    const key = `${comment.id}:${comment.authorPubkey}`;
+    const previous = newest.get(key);
+    if (!previous || supersedes(event, previous.event)) newest.set(key, { event, comment });
   }
 
-  const comments: KanbanComment[] = [];
-  // Same resolution as cards, rotation exception included (doc 05 §5b: comments
-  // resolve by §7 steps 1-4). Plain newest-wins would let a rotator's copy
-  // outrank the author's own version and flip attribution on every edit.
-  for (const event of resolveWithRotation(usable, (e) => decrypted.get(e.id)!).values()) {
-    const comment = parseComment(event, decrypted.get(event.id)!);
-    if (!comment) continue;
-    if (cardId && comment.cardId !== cardId) continue;
-    comments.push(comment);
-  }
+  const comments = [...newest.values()].map((entry) => entry.comment);
   // Oldest first: a comment thread reads in the order it was written.
-  return comments.sort((a, b) => a.createdAt - b.createdAt);
+  comments.sort((a, b) => a.createdAt - b.createdAt || (a.eventId < b.eventId ? -1 : 1));
+
+  // The id belongs to whoever used it first; a later author's gets its own.
+  const taken = new Set<string>();
+  for (const comment of comments) {
+    if (taken.has(comment.id)) comment.id = `${comment.id}:${comment.authorPubkey}`;
+    taken.add(comment.id);
+  }
+  return cardId ? comments.filter((comment) => comment.cardId === cardId) : comments;
+}
+
+/**
+ * Who wrote a comment: whoever signed it. A payload can claim any author, so
+ * the claim only counts from those who re-sign comments when someone leaves or
+ * the key changes: the creator, and a team board's admins.
+ */
+function commentAuthor(board: KanbanBoard, event: Event, inner: string[][]): string {
+  const mayAdopt =
+    event.pubkey === board.pubkey || (!!board.team && board.admins.includes(event.pubkey));
+  const claimed = mayAdopt ? inner.find((t) => t[0] === "rotated-author")?.[1] : undefined;
+  return claimed ?? personOf(board, event.pubkey);
+}
+
+/** `adoptCards`, for comments. They keep saying who wrote them. */
+export async function adoptComments(
+  ctx: KanbanCtx,
+  board: KanbanBoard,
+  comments: KanbanComment[],
+  leaving: Set<string>,
+): Promise<void> {
+  const viewKeyNsec = await resolveBoardViewKey(ctx, board);
+  for (const [i, comment] of comments.filter((c) => leaving.has(c.pubkey)).entries()) {
+    const rest = comment.rawTags.filter((t) => t[0] !== "rotated-author" && t[0] !== "written");
+    await publishComment(
+      ctx,
+      [...rest, ["rotated-author", comment.authorPubkey], ["written", String(comment.createdAt)]],
+      boardPointer(board, viewKeyNsec),
+      viewKeyNsec,
+      nextCreatedAt(comment.createdAt) + spreadCreatedAt(i),
+    );
+  }
 }
 
 /** Same NIP-09 rule as `deleteCard`: only the signer of this version can retract it. */

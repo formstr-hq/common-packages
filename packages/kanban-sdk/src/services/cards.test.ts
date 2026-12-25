@@ -422,6 +422,8 @@ describe("updatePrivateCard", () => {
   it("keeps a tracker card tracking across an edit", async () => {
     const { ctx, board } = await privateBoardFixture();
     const card = await createPrivateCard(ctx, board, { title: "Tracker", status: "col-1" });
+    // Another client's version, which this relay doesn't have.
+    card.eventId = "0".repeat(64);
     card.rawTags = [...card.rawTags, ["k", "1621"], ["e", "f".repeat(64)]];
 
     const updated = await updatePrivateCard(ctx, board, card, { title: "Tracker v2" });
@@ -668,8 +670,8 @@ describe("updatePrivateCard board mismatch", () => {
   });
 });
 
-describe("rotation resolution (doc 05 §7 step 4 exception)", () => {
-  it("prefers the real author's own version over a rotator's copy, whatever the timestamps", async () => {
+describe("cards re-signed by a rotation", () => {
+  it("shows the newest change and still credits the original author", async () => {
     const ownerSecret = generateSecretKey();
     const bobSecret = generateSecretKey();
     const ctx = makeCtx({ signer: fakeSigner(ownerSecret) });
@@ -709,7 +711,8 @@ describe("rotation resolution (doc 05 §7 step 4 exception)", () => {
       ],
       1000,
     );
-    // The rotator's copy, written LATER — newest-wins alone would pick this.
+    // The rotator's copy, written later. Preferring the author's own version here
+    // froze the card: nobody else's change to it ever showed again.
     await seed(
       ownerSecret,
       [
@@ -723,7 +726,7 @@ describe("rotation resolution (doc 05 §7 step 4 exception)", () => {
     );
 
     const [card] = await fetchPrivateCards(ctx, board);
-    expect(card.title).toBe("Bob's own");
+    expect(card.title).toBe("rotated copy");
     expect(card.authorPubkey).toBe(getPublicKey(bobSecret));
   });
 
@@ -769,5 +772,66 @@ describe("rotation resolution (doc 05 §7 step 4 exception)", () => {
     }
 
     expect((await fetchPrivateCards(ctx, board))[0].title).toBe("second rotation");
+  });
+});
+
+describe("several people on one card", () => {
+  async function pair() {
+    const runtime = new FakeRuntime();
+    const alice = makeCtx({ signer: fakeSigner(), runtime });
+    const bob = makeCtx({ signer: fakeSigner(), runtime });
+    const { board } = await createPrivateBoard(alice, {
+      title: "Q3",
+      columns: [{ id: "todo", name: "To Do", order: 0 }],
+      participants: [await (await bob.getSigner()).getPublicKey()],
+      private: true,
+    });
+    return { alice, bob, board, bobPubkey: board.participants[0] };
+  }
+
+  it("keeps a move and a rename made from the same copy", async () => {
+    const { alice, bob, board, bobPubkey } = await pair();
+    const card = await createPrivateCard(alice, board, { title: "old", status: "todo" });
+    await updatePrivateCard(alice, board, card, { status: "doing" });
+    await updatePrivateCard(bob, board, card, { title: "new" });
+
+    const [seen] = await fetchPrivateCards(alice, board);
+    expect(seen).toMatchObject({ title: "new", status: "doing", authorPubkey: board.pubkey });
+    expect(seen.changedBy?.title).toBe(bobPubkey);
+  });
+
+  it("doesn't undo this account's own newer change from another device", async () => {
+    const { alice, board } = await pair();
+    const card = await createPrivateCard(alice, board, { title: "old", status: "todo" });
+    await updatePrivateCard(alice, board, card, { status: "doing" });
+    await updatePrivateCard(alice, board, card, { title: "new" }); // from the old copy
+    expect((await fetchPrivateCards(alice, board))[0]).toMatchObject({
+      title: "new",
+      status: "doing",
+    });
+  });
+
+  it("carries the host's own tags, and says when the card was first written", async () => {
+    const { alice, bob, board } = await pair();
+    const card = await createPrivateCard(alice, board, {
+      title: "t",
+      status: "todo",
+      extraTags: [["karm-agent", "claude"]],
+    });
+    await updatePrivateCard(bob, board, card, { status: "doing" });
+    let [seen] = await fetchPrivateCards(alice, board);
+    expect(seen.rawTags).toContainEqual(["karm-agent", "claude"]);
+    expect(seen.firstCreatedAt).toBe(card.createdAt);
+
+    await updatePrivateCard(bob, board, seen, { extraTags: [["karm-agent"]] });
+    [seen] = await fetchPrivateCards(alice, board);
+    expect(seen.rawTags.some((t) => t[0] === "karm-agent")).toBe(false);
+  });
+
+  it("refuses an extra tag that would change who wrote the card", async () => {
+    const { alice, board } = await pair();
+    await expect(
+      createPrivateCard(alice, board, { title: "t", extraTags: [["original-author", "x"]] }),
+    ).rejects.toThrow("the SDK owns it");
   });
 });

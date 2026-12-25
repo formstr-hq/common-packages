@@ -223,8 +223,11 @@ export function parsePrivateCard(event: Event, innerTags: string[][]): KanbanCar
     isPrivate: true,
     createdAt: event.created_at,
     trackedKind,
-    trackedRef: trackedKind === undefined ? undefined : parseTrackedInnerRef(innerTags, trackedKind),
+    trackedRef:
+      trackedKind === undefined ? undefined : parseTrackedInnerRef(innerTags, trackedKind),
     rawTags: innerTags,
+    firstCreatedAt:
+      Number.parseInt(innerTags.find((t) => t[0] === "created")?.[1] ?? "", 10) || undefined,
   };
 }
 

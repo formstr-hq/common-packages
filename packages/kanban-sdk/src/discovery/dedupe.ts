@@ -9,7 +9,10 @@ import type { Event } from "nostr-tools";
  * which depends on relay response order) can disagree with the relay about which
  * version is current.
  */
-export function supersedes(candidate: Event, incumbent: Event): boolean {
+export function supersedes(
+  candidate: Pick<Event, "id" | "created_at">,
+  incumbent: Pick<Event, "id" | "created_at">,
+): boolean {
   if (candidate.created_at !== incumbent.created_at) {
     return candidate.created_at > incumbent.created_at;
   }

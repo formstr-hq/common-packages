@@ -297,6 +297,35 @@ export function mergeTags(
   return [...next, ...preserved];
 }
 
+/** Tag names a host may not use as its own: they decide what a card is and who wrote it. */
+const RESERVED = new Set([
+  "d",
+  "a",
+  "b",
+  "e",
+  "k",
+  "changed",
+  "created",
+  "original-author",
+  "rotated-author",
+]);
+
+/** `tags` with the host's own ones laid over them. See `CardDraft.extraTags`. */
+export function withExtraTags(
+  tags: string[][],
+  extra: string[][] | undefined,
+  managed: readonly string[],
+): string[][] {
+  if (!extra?.length) return tags;
+  const names = new Set(extra.map((tag) => tag[0]));
+  for (const name of names) {
+    if (!name || RESERVED.has(name) || managed.includes(name)) {
+      throw new Error(`"${name}" can't be used as an extra tag: the SDK owns it`);
+    }
+  }
+  return [...tags.filter((tag) => !names.has(tag[0])), ...extra.filter((tag) => tag.length > 1)];
+}
+
 /**
  * Stamp the first author onto a card or comment payload somebody else is about
  * to re-sign.

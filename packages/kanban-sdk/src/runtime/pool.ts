@@ -1,6 +1,6 @@
 import { SimplePool, type Event, type Filter } from "nostr-tools";
 
-import type { NostrRuntime, SubscriptionHandle } from "../contracts";
+import { PublishFailedError, type NostrRuntime, type SubscriptionHandle } from "../contracts";
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -49,11 +49,28 @@ export class SimplePoolRuntime implements NostrRuntime {
   }
 
   async publish(relays: string[], event: Event, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<void> {
-    const publishes = this.pool.publish(relays, event, { maxWait: timeoutMs });
+    const reasons: string[] = [];
+    let accepted = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.allSettled(publishes),
-      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+      Promise.all(
+        this.pool.publish(relays, event, { maxWait: timeoutMs }).map(async (publish, i) => {
+          try {
+            const reply = await publish;
+            // The pool resolves, not rejects, when it can't connect at all.
+            if (reply.startsWith("connection failure")) reasons.push(`${relays[i]}: ${reply}`);
+            else accepted = true;
+          } catch (error) {
+            reasons.push(`${relays[i]}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }),
+      ),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
     ]);
+    clearTimeout(timer);
+    if (!accepted) throw new PublishFailedError(reasons);
   }
 
   dispose(): void {

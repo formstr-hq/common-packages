@@ -135,6 +135,7 @@ identity always waits the full `timeoutMs` for "any history?", because absence c
 {
   "name": "…", "unencryptedFileHash": "<64 hex>", "size": 0, "type": "text/plain",
   "parent": "<folder id, or empty for root>", "uploadedAt": 1700000000000,
+  "id": "<the d tag>", "folder": "/",    // for the app only; `folder` is left out when only a parent id is known
   "servers": ["https://…"],              // where the blob actually landed
   "server": "https://…",                 // = servers[0]; the app downloads from this and ignores `servers`
   "encryptionKey": "<64 hex>", "encryptionAlgorithm": "aes-gcm",
@@ -147,6 +148,10 @@ everywhere (`services/downloadFile.ts`) and never reads `servers`, and its own w
 (`server` = `servers[0]`). Without it a note the SDK wrote lists fine in the app but cannot be downloaded. It is
 the first server that actually took the blob, not the first one tried.
 
+`id` and `folder` are extra for the same reason: the app drops a file whose payload has no `id` and lists files by
+`folder` path, so notes the SDK wrote up to 0.2.1 never appeared in it. `folder` is what the caller passed, or `/`
+when `parent` is empty. The `d` tag stays the id when reading.
+
 A tombstone is the same object plus `"deleted": true`, republished at the same `d`.
 
 **Read** (lenient — `readFileMetadata`): the spec shape and the app's shape. The app writes
@@ -158,7 +163,7 @@ blobHash?, chunkSize?, chunks?, unencryptedFileHash?, previewHash?, deleted? }`.
 | `server` (no `servers`) | `servers = [server]` |
 | `folder` (a path string) | `folderPath` — a path, **never** turned into a `parent` id |
 | `deleted: true` | tombstone: excluded from listings, but it still blocks older versions |
-| `id` in the payload | ignored; the event's `d` tag is the id |
+| `id` in the payload | ignored when reading; the event's `d` tag is the id |
 | `unencryptedFileHash` absent | fine; integrity is verified only when it is present |
 | `chunks` without `blobHash` | `legacyChunked` — lists, cannot download (§10.1) |
 

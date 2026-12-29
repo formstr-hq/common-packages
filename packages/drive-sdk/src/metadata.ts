@@ -17,18 +17,33 @@ export function randomDTag(): string {
   return Array.from(bytes, (byte) => ALPHANUMERIC[byte % ALPHANUMERIC.length]).join("");
 }
 
+/** A folder path the way the app writes it: leading slash, no trailing or doubled ones. "" and "/" are the root. */
+export function normalizeFolderPath(path: string): string {
+  return `/${path.split("/").map((part) => part.trim()).filter(Boolean).join("/")}`;
+}
+
 /** New events are always encrypted AND signed with the active Drive Key — resolved once, together. */
 export function signingMaterial(keyring: DriveKeyring): { conversationKey: Uint8Array; signingKey: Uint8Array } {
   return { conversationKey: keyring.active.conversationKey, signingKey: hexToBytes(keyring.active.secretKeyHex) };
 }
 
 export function createFileMetadata(inputs: FileMetadataInputs): CreatedFileMetadata {
-  const { keyring, d, createdAt, client, uploadedAt = Date.now(), ...values } = inputs;
+  const { keyring, d, createdAt, client, folder: folderPath, uploadedAt = Date.now(), ...values } = inputs;
+  const id = d ?? randomDTag();
   // `server` mirrors `servers[0]`: the app downloads from it and never reads `servers` (docs/protocol.md section 3).
   const primary = values.servers[0];
-  const file: File = { ...values, uploadedAt, encryptionAlgorithm: "aes-gcm", ...(primary !== undefined ? { server: primary } : {}) };
+  // `id` and `folder` are there for the app too. A `parent` id cannot be turned into a path, so a file under one
+  // gets a `folder` only when the caller names it; the drive's root is "/" in both worlds.
+  const folder = folderPath !== undefined ? normalizeFolderPath(folderPath) : values.parent === "" ? "/" : undefined;
+  const file: File = {
+    ...values,
+    id,
+    uploadedAt,
+    encryptionAlgorithm: "aes-gcm",
+    ...(folder !== undefined ? { folder } : {}),
+    ...(primary !== undefined ? { server: primary } : {}),
+  };
   assertFile(file);
-  const id = d ?? randomDTag();
   const event = buildEvent({
     subtype: "files",
     d: id,

@@ -245,6 +245,7 @@ export async function uploadFile(
     name: inputs.name,
     type: inputs.type,
     parent: inputs.parent,
+    ...(inputs.folder !== undefined ? { folder: inputs.folder } : {}),
     servers,
     keyring: context.keyring,
     ...(inputs.previewHash ? { previewHash: inputs.previewHash } : {}),

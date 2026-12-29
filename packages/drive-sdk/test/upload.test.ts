@@ -20,6 +20,7 @@ import {
   linkDuplicate,
   LegacyChunkedFileError,
   moveFile,
+  moveFileToPath,
   moveFolder,
   RangeNotSatisfiedError,
   readFileMetadata,
@@ -429,6 +430,22 @@ describe("rename / move republish the same d", () => {
     const relay = new FakeRelay();
     const { event } = await renameFile(entry("f1", specRaw, 4_000_000_000), "x", ctx(relay));
     expect(event.created_at).toBe(4_000_000_001);
+  });
+
+  it("moveFile keeps the app's folder path honest: root is \"/\", an unknown parent has none", async () => {
+    const relay = new FakeRelay();
+    const read = (event: { content: string }) => JSON.parse(nip44.v2.decrypt(event.content, keyring.active.conversationKey));
+    const file = entry("f1", { ...specRaw, folder: "/old" });
+    expect(read((await moveFile(file, "p9", ctx(relay))).event)).not.toHaveProperty("folder");
+    expect(read((await moveFile(file, "", ctx(relay))).event)).toMatchObject({ parent: "", folder: "/" });
+  });
+
+  it("moveFileToPath places files from either writer by folder path, keeping every other field", async () => {
+    const relay = new FakeRelay();
+    const read = (event: { content: string }) => JSON.parse(nip44.v2.decrypt(event.content, keyring.active.conversationKey));
+    expect(read((await moveFileToPath(entry("f1"), "work//2026/", ctx(relay))).event)).toEqual({ ...specRaw, id: "f1", folder: "/work/2026" });
+    const { parent: _p, ...rest } = specRaw;
+    expect(read((await moveFileToPath(entry("a1", { ...rest, folder: "/docs" }), "/", ctx(relay))).event)).toEqual({ ...rest, id: "a1", folder: "/" });
   });
 
   it("moveFile changes parent; app-shaped files are refused instead of fabricating an id", async () => {

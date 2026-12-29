@@ -17,6 +17,10 @@ export const fileSchema = Type.Object({
   // The app reads the blob location from `server` (singular) everywhere and ignores `servers`, so a note without it
   // cannot be downloaded by the app. Always `servers[0]`, exactly as the app writes it. See docs/protocol.md section 3.
   server: Type.Optional(Type.String({ pattern: HTTP_URL })),
+  // Also only for the app: it drops a file whose payload has no `id` and lists files by `folder` (a path), so
+  // without these an SDK upload never shows up there. `id` equals the event's `d` tag, which stays authoritative.
+  id: Type.Optional(Type.String({ minLength: 1 })),
+  folder: Type.Optional(Type.String({ pattern: "^/" })),
   encryptionKey: Type.String({ pattern: SHA256_HEX }),
   encryptionAlgorithm: Type.Literal("aes-gcm"),
   previewHash: Type.Optional(Type.String({ pattern: SHA256_HEX })),

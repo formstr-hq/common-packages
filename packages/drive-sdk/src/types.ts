@@ -194,6 +194,8 @@ export interface FileMetadataInputs {
   size: number;
   type: string;
   parent: string;
+  /** Folder path for the formstr-drive app, e.g. "/work". Default: "/" when `parent` is empty, else unset. */
+  folder?: string;
   servers: string[];
   encryptionKey: string;
   blobHash: string;
@@ -232,6 +234,8 @@ export interface UploadFileInputs {
   name: string;
   type: string;
   parent: string;
+  /** Folder path for the formstr-drive app, e.g. "/work". Default: "/" when `parent` is empty, else unset. */
+  folder?: string;
   servers: string[];
   previewHash?: string;
   uploadedAt?: number;

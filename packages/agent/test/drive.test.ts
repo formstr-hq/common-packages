@@ -1,16 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../src/services", () => ({
-  drive: {
-    fetchFileIndex: vi.fn(),
-    extractFolders: vi.fn(() => ["/work"]),
-    deleteFile: vi.fn(() => Promise.resolve()),
-    renameFile: vi.fn(() => Promise.resolve()),
-    moveFile: vi.fn(() => Promise.resolve()),
+  driveFiles: {
+    DriveError: class DriveError extends Error {
+      constructor(
+        message: string,
+        readonly code: string,
+      ) {
+        super(message);
+      }
+    },
+    folderOf: (f: { folderPath?: string }) => f.folderPath ?? "/",
+    listDriveFiles: vi.fn(),
+    uploadDriveFile: vi.fn(),
+    downloadDriveFile: vi.fn(),
+    removeDriveFile: vi.fn(() => Promise.resolve()),
+    renameDriveFile: vi.fn(() => Promise.resolve()),
+    moveDriveFile: vi.fn(() => Promise.resolve()),
   },
 }));
 
-import { drive } from "../src/services";
+import { driveFiles } from "../src/services";
 import { driveTools } from "../src/tools/drive";
 import type { ToolCtx } from "../src/tools/types";
 
@@ -34,9 +44,9 @@ const FILE = {
   name: "a.txt",
   size: 10,
   type: "text/plain",
-  folder: "/work",
-  hash: "h",
-  server: "s",
+  folderPath: "/work",
+  blobHash: "h",
+  servers: ["s"],
   encryptionKey: "SECRET",
   uploadedAt: 0,
 };
@@ -44,11 +54,8 @@ const FILE = {
 describe("drive tools", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("browse_files never exposes secrets and skips deleted files", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([
-      FILE,
-      { ...FILE, name: "gone.txt", hash: "h2", deleted: true },
-    ]);
+  it("browse_files never exposes secrets", async () => {
+    (driveFiles.listDriveFiles as any).mockResolvedValue([FILE]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: false });
     const res = await tools.get("browse_files")!.handler({});
@@ -61,7 +68,7 @@ describe("drive tools", () => {
   });
 
   it("get_file_info returns safe metadata and never exposes the key/hash/server", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([FILE]);
+    (driveFiles.listDriveFiles as any).mockResolvedValue([FILE]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: false });
     const res = await tools.get("get_file_info")!.handler({ name: "a.txt" });
@@ -86,52 +93,114 @@ describe("drive tools", () => {
   });
 
   it("delete_file is gated: blocked without confirm, deletes with confirm", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([FILE]);
+    (driveFiles.listDriveFiles as any).mockResolvedValue([FILE]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: true });
 
     const blocked = await tools.get("delete_file")!.handler({ name: "a.txt" });
     expect(blocked.ok).toBe(false);
-    expect(drive.deleteFile).not.toHaveBeenCalled();
+    expect(driveFiles.removeDriveFile).not.toHaveBeenCalled();
 
     await tools.get("delete_file")!.handler({ name: "a.txt", confirm: true });
-    expect(drive.deleteFile).toHaveBeenCalledWith(expect.objectContaining({ hash: "h" }));
+    expect(driveFiles.removeDriveFile).toHaveBeenCalledWith(expect.objectContaining({ blobHash: "h" }));
   });
 
   it("rename_file renames the resolved file when confirmed", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([FILE]);
+    (driveFiles.listDriveFiles as any).mockResolvedValue([FILE]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: true });
     await tools.get("rename_file")!.handler({ name: "a.txt", newName: "b.txt", confirm: true });
-    expect(drive.renameFile).toHaveBeenCalledWith(expect.objectContaining({ hash: "h" }), "b.txt");
+    expect(driveFiles.renameDriveFile).toHaveBeenCalledWith(expect.objectContaining({ blobHash: "h" }), "b.txt");
   });
 
   it("move_file moves the resolved file when confirmed", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([FILE]);
+    (driveFiles.listDriveFiles as any).mockResolvedValue([FILE]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: true });
     await tools.get("move_file")!.handler({ name: "a.txt", newFolder: "/done", confirm: true });
-    expect(drive.moveFile).toHaveBeenCalledWith(expect.objectContaining({ hash: "h" }), "/done");
+    expect(driveFiles.moveDriveFile).toHaveBeenCalledWith(expect.objectContaining({ blobHash: "h" }), "/done");
   });
 
   it("fails clearly when the named file is not found", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([]);
+    (driveFiles.listDriveFiles as any).mockResolvedValue([]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: true });
     const res = await tools.get("delete_file")!.handler({ name: "missing.txt", confirm: true });
     expect(res.ok).toBe(false);
-    expect(drive.deleteFile).not.toHaveBeenCalled();
+    expect(driveFiles.removeDriveFile).not.toHaveBeenCalled();
   });
 
   it("fails when a name is ambiguous across folders (asks to disambiguate)", async () => {
-    (drive.fetchFileIndex as any).mockResolvedValue([
+    (driveFiles.listDriveFiles as any).mockResolvedValue([
       FILE,
-      { ...FILE, folder: "/other", hash: "h3" },
+      { ...FILE, folderPath: "/other", blobHash: "h3" },
     ]);
     const { server, tools } = fakeServer();
     registerDrive(server, { allowWrites: true });
     const res = await tools.get("delete_file")!.handler({ name: "a.txt", confirm: true });
     expect(res.ok).toBe(false);
-    expect(drive.deleteFile).not.toHaveBeenCalled();
+    expect(driveFiles.removeDriveFile).not.toHaveBeenCalled();
+  });
+
+  it("browse_files filters by folder without matching sibling names", async () => {
+    (driveFiles.listDriveFiles as any).mockResolvedValue([
+      FILE,
+      { ...FILE, name: "sub.txt", folderPath: "/work/2026" },
+      { ...FILE, name: "no.txt", folderPath: "/workshop" },
+      { ...FILE, name: "root.txt", folderPath: undefined },
+    ]);
+    const { server, tools } = fakeServer();
+    registerDrive(server, { allowWrites: false });
+    const names = async (args: object) =>
+      (await tools.get("browse_files")!.handler(args)).data.files.map((f: { name: string }) => f.name);
+    expect(await names({ folder: "work/" })).toEqual(["a.txt", "sub.txt"]);
+    expect(await names({ folder: "/" })).toHaveLength(4);
+  });
+
+  describe("files in and out", () => {
+    const files = { read: vi.fn(), create: vi.fn() };
+    const setup = (ctx: Partial<ToolCtx> = { files }) => {
+      const { server, tools } = fakeServer();
+      registerDrive(server, { allowWrites: false, ...ctx });
+      return tools;
+    };
+
+    it("upload_file works without --allow-writes, guesses the type and reports where it landed", async () => {
+      files.read.mockResolvedValue({ bytes: new Uint8Array([1]), name: "cv.PDF" });
+      (driveFiles.uploadDriveFile as any).mockResolvedValue({
+        name: "cv.PDF", folder: "/", size: 1, servers: ["https://s.example"], alreadyThere: false, relaysAccepted: 3, relaysTotal: 4,
+      });
+      const res = await setup().get("upload_file")!.handler({ path: "/tmp/cv.PDF" });
+      expect(driveFiles.uploadDriveFile).toHaveBeenCalledWith({ bytes: new Uint8Array([1]), name: "cv.PDF", type: "application/pdf" });
+      expect(res.ok).toBe(true);
+      expect(res.text).toMatch(/https:\/\/s\.example.*3\/4 relays/);
+    });
+
+    it("passes on error messages and Drive's own error codes", async () => {
+      files.read.mockResolvedValue({ bytes: new Uint8Array([1]), name: "a" });
+      (driveFiles.uploadDriveFile as any).mockRejectedValueOnce(
+        new Error("Unable to upload to any Blossom server: https://s (unpaid)"),
+      );
+      const upload = setup().get("upload_file")!;
+      expect((await upload.handler({ path: "/a" })).text).toContain("https://s (unpaid)");
+      (driveFiles.uploadDriveFile as any).mockRejectedValueOnce(new driveFiles.DriveError("set it up", "NO_DRIVE"));
+      expect(await upload.handler({ path: "/a" })).toMatchObject({ ok: false, errorCode: "NO_DRIVE" });
+    });
+
+    it("download_file saves the decrypted bytes through the host", async () => {
+      (driveFiles.listDriveFiles as any).mockResolvedValue([FILE]);
+      (driveFiles.downloadDriveFile as any).mockResolvedValue(new Uint8Array([1, 2]));
+      files.create.mockResolvedValue("/tmp/out.txt");
+      const res = await setup().get("download_file")!.handler({ name: "a.txt", saveTo: "/tmp/out.txt" });
+      expect(files.create).toHaveBeenCalledWith("/tmp/out.txt", new Uint8Array([1, 2]));
+      expect(res.data).toEqual({ path: "/tmp/out.txt", size: 2 });
+    });
+
+    it("says so when the host has no filesystem", async () => {
+      const tools = setup({});
+      for (const [tool, args] of [["upload_file", { path: "/a" }], ["download_file", { name: "a", saveTo: "/b" }]] as const) {
+        expect(await tools.get(tool)!.handler(args)).toMatchObject({ ok: false, errorCode: "NO_FILESYSTEM" });
+      }
+    });
   });
 });

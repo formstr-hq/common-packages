@@ -5,9 +5,9 @@ import { getToolSchemas } from "../src/schema";
 describe("getToolSchemas", () => {
   const schemas = getToolSchemas();
 
-  it("derives one schema per registry tool (97)", () => {
-    expect(schemas).toHaveLength(97);
-    expect(new Set(schemas.map((s) => s.name)).size).toBe(97);
+  it("derives one schema per registry tool (99)", () => {
+    expect(schemas).toHaveLength(99);
+    expect(new Set(schemas.map((s) => s.name)).size).toBe(99);
   });
 
   it("every schema has name, description and an object json-schema", () => {

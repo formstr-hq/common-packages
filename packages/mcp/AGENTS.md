@@ -68,7 +68,7 @@ reaches you**.
 - The flag does **not** make anything automatic — every gated tool still requires you to pass
   `confirm: true`, and you should only do that after the user agrees (see
   [the confirm gate](#the-confirm-gate)).
-- Add `"--modules", "pages"` to register **only** the Pages tools (20 instead of 97) — ideal
+- Add `"--modules", "pages"` to register **only** the Pages tools (20 instead of 99) — ideal
   for unattended agents that only publish and read Pages. Use a comma-separated list for other
   subsets.
 - Add `"--relays", "wss://a,wss://b"` to override the relay set if the user asks.
@@ -128,7 +128,7 @@ outward actions (send mail, share) or deletions, always surface the effect to th
 
 ### What is gated
 
-Gated (`confirm: true` required) — 46 of 97 tools:
+Gated (`confirm: true` required) — 46 of 99 tools:
 `update_form`, `share_form`, `delete_form`, `submit_form_response`,
 `delete_calendar_event`, `update_calendar_event`, `attach_form_to_event`, `update_calendar`,
 `delete_calendar`, `add_event_to_calendar`, `remove_event_from_calendar`, `approve_booking`,
@@ -141,8 +141,8 @@ Gated (`confirm: true` required) — 46 of 97 tools:
 `update_sheet_cells`, `write_sheet_rows`, `append_sheet_rows`, `add_sheet_tab`, `share_sheet`,
 `revoke_sheet_access`, `get_sheet_link`, `delete_sheet`.
 
-The other 51 are always on. **"Always on" still means it publishes to the user's identity** —
-`create_*`, `publish_page`, `save_private_note`, `import_form_from_naddr`, and `submit_*` are real
+The other 53 are always on. **"Always on" still means it publishes to the user's identity** —
+`create_*`, `publish_page`, `save_private_note`, `import_form_from_naddr`, `upload_file`, and `submit_*` are real
 writes even though they don't need `confirm`.
 
 > If a gated tool is **absent** from your tool list entirely, the server was started without
@@ -308,18 +308,23 @@ an unrecognized type falls back to short text). Optional: `description`, `public
 | `delete_poll` ⚠ | `pollEventId` | Gated. |
 | `clear_my_vote` ⚠ | `pollEventId` | Retract own votes. Gated. |
 
-### Drive (5)
+### Drive (7)
 
 | Tool | Required args | Notes |
 | --- | --- | --- |
 | `browse_files` | — | Encrypted drive; optional `folder`. |
 | `get_file_info` | `name` | Optional `folder`. |
+| `upload_file` | `path` | Encrypts a file on the MCP's computer and adds it to the drive. Optional `name`, `folder`, `type`, `server`. Always on. |
+| `download_file` | `name`, `saveTo` | Decrypts to a new local file; never overwrites. Optional `folder`. Always on. |
 | `delete_file` ⚠ | `name` | **Soft delete** — blob stays on Blossom, index forgets it. Gated. |
 | `rename_file` ⚠ | `name`, `newName` | Gated. |
 | `move_file` ⚠ | `name`, `newFolder` | Gated. |
 
-> There is **no upload/create-file tool** — Blossom blobs can't stream over the MCP text
-> channel. Upload happens in the web app; the MCP browses and manages metadata only.
+> `path` and `saveTo` are absolute paths on the computer **running the MCP server** (inside the container, if it runs
+> in one); file contents never pass through the chat. The file goes to the person's preferred Blossom server, or to
+> `server`, and never falls back to another. On `NO_SERVER`, ask the person to choose; don't pick for them. Some servers, such as `https://blossom.formstr.app`, only take paid accounts. Files are encrypted before
+> they leave the computer. Only upload what the person asked for. The account needs an existing Drive: if you get
+> `NO_DRIVE`, ask them to open https://drive.formstr.app once.
 
 ### Mail — Mailstr (7)
 

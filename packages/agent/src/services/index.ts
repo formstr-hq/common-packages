@@ -6,6 +6,7 @@ export * as pagesComments from "./pages/comments";
 export * as pagesCollab from "./pages/realtime";
 export * as pagesSharedDoc from "./pages/sharedDoc";
 export * as drive from "./drive/service";
+export * as driveFiles from "./drive/files";
 export * as polls from "./polls/service";
 export * as profile from "./profile/service";
 export * as mail from "./mail/service";

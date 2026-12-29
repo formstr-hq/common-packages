@@ -144,6 +144,9 @@ importers:
       '@formstr/core':
         specifier: workspace:^
         version: link:../core
+      '@formstr/drive-sdk':
+        specifier: workspace:^
+        version: link:../drive-sdk
       '@formstr/kanban-sdk':
         specifier: workspace:^
         version: link:../kanban-sdk

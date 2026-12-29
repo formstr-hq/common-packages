@@ -97,7 +97,7 @@ After `login`, no key belongs in the config:
 ```
 
 Add `"--allow-writes"` to `args` to enable the gated (destructive/outward) tools,
-`"--modules", "pages"` to register only the Pages tools (20 instead of 97), and
+`"--modules", "pages"` to register only the Pages tools (20 instead of 99), and
 `"--relays", "wss://a,wss://b"` to override relays.
 
 > **Note:** the default (no `--allow-writes`) is _not_ read-only. Create/import tools
@@ -302,6 +302,21 @@ keep their changes.
   formulas are recalculated with the app's engine. Gated (`confirm: true`).
 - `share_sheet`, `revoke_sheet_access`, `get_sheet_link`, `delete_sheet` — access. Removing someone moves the
   sheet to new keys, so they can read nothing written after. Gated.
+
+## Drive tools
+
+Files in [drive.formstr.app](https://drive.formstr.app), encrypted on this computer before upload.
+
+**Always on**
+
+- `browse_files` / `get_file_info` — list files and their details.
+- `upload_file` — encrypt a local file (`path`) and add it to the drive, optionally in a `folder` or on one `server`.
+  Uses the first server on your Blossom list by default, with no fallback to others. Up to 100 MB.
+- `download_file` — decrypt a file to a new local path (`saveTo`); never overwrites.
+
+**Gated (require `--allow-writes` + `confirm: true`)**
+
+- `rename_file`, `move_file`, `delete_file` (the encrypted blob stays on the server).
 
 ## Mail tools
 

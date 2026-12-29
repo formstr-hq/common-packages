@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,11 +54,39 @@ describe("smoke: stdio handshake", () => {
     expect(names.has("list_forms")).toBe(true);
     expect(names.has("create_form")).toBe(true);
     expect(names.has("import_form_from_naddr")).toBe(true); // writes only to your own list
+    expect(names.has("upload_file")).toBe(true);
+    expect(names.has("download_file")).toBe(true);
     expect(names.has("delete_form")).toBe(false);
     expect(names.has("submit_form_response")).toBe(false);
     expect(names.has("update_form")).toBe(false);
     expect(names.has("share_form")).toBe(false);
   }, 30_000);
+
+  it("mentions Drive only when its tools are there", async () => {
+    const instructions = async (args: string[]) => {
+      const client = new Client({ name: "test", version: "0.0.1" });
+      await client.connect(new StdioClientTransport({ command: "node", args: ["dist/index.js", ...args], env: spawnEnv() }));
+      const text = client.getInstructions();
+      await client.close();
+      return text;
+    };
+    expect(await instructions([])).toContain("upload_file");
+    expect(await instructions(["--modules", "pages"])).not.toContain("upload_file");
+  }, 30_000);
+
+  it("exits when the host closes stdin", async () => {
+    const child = spawn("node", ["dist/index.js"], { env: spawnEnv(), stdio: ["pipe", "ignore", "pipe"] });
+    try {
+      const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+      await new Promise<void>((resolve) => {
+        child.stderr.on("data", (d) => String(d).includes("running on stdio") && resolve());
+      });
+      child.stdin.end();
+      expect(await exited).toBe(0);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  }, 15_000);
 
   it("--modules pages lists only Pages tools (no mail tools)", async () => {
     const names = await toolNames(["--modules", "pages", "--allow-writes"]);
@@ -126,8 +155,8 @@ describe("buildServer", () => {
     expect(count(rw)).toBeGreaterThan(count(ro));
   });
 
-  it("registers all 97 tools with writes enabled", () => {
-    expect(count(buildServer({ allowWrites: true }))).toBe(97);
+  it("registers all 99 tools with writes enabled", () => {
+    expect(count(buildServer({ allowWrites: true }))).toBe(99);
   });
 
   it("--modules pages exposes only Pages tools (no mail or forms)", () => {

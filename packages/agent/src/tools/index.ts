@@ -32,5 +32,5 @@ export const toolRegistry: ToolEntry[] = [
 ].map(withStrictArgs);
 
 export { TOOL_MODULES } from "./types";
-export type { ToolDef, ToolEntry, ToolCtx, ToolModule } from "./types";
+export type { ToolDef, ToolEntry, ToolCtx, ToolModule, LocalFiles } from "./types";
 export { withStrictArgs } from "./validate";

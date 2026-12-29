@@ -59,10 +59,11 @@ export const MODULE_DEFAULT_RELAYS = {
     "wss://nostr-01.yakihonne.com",
     "wss://nostr21.com",
   ],
+  // Relays the Drive app reads and publishes to. It dropped relay.nostr.band, which no longer answers.
   drive: [
     "wss://relay.formstr.app",
     "wss://relay.damus.io",
-    "wss://relay.nostr.band",
+    "wss://relay.primal.net",
     "wss://nos.lol",
   ],
   // MUST stay a superset of @formstr/sheets-sdk's DEFAULT_RELAYS (the relays

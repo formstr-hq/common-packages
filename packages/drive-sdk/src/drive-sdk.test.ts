@@ -289,6 +289,16 @@ describe("file metadata schema and events", () => {
     expect(decryptFileMetadata(created.event.content, key)).toEqual(created.file);
   });
 
+  it("writes the id and folder the formstr-drive app needs to list a file", async () => {
+    const { file } = await encryptedFixture();
+    const make = (extra: object) => createFileMetadata({ ...file, ...extra, keyring: testKeyring(), d: "file1234" }).file;
+    // The app drops a payload without an id and lists files by folder === "/".
+    expect(make({ parent: "" })).toMatchObject({ id: "file1234", folder: "/", parent: "" });
+    expect(make({ parent: "", folder: "work/2026/" })).toMatchObject({ folder: "/work/2026" });
+    expect(make({ parent: "p1", folder: "/work" })).toMatchObject({ folder: "/work", parent: "p1" });
+    expect(make({ parent: "p1" })).not.toHaveProperty("folder"); // a parent id is never turned into a path
+  });
+
   it("rejects invalid metadata inputs and decrypted payloads with useful paths", async () => {
     const { file } = await encryptedFixture();
     expect(() => createFileMetadata({ ...file, keyring: testKeyring(), servers: [] })).toThrow("/servers");

@@ -6,7 +6,7 @@ import type { DriveKeyring } from "./drive-key.js";
 import { AppShapedFileError } from "./errors.js";
 import { buildEvent } from "./events.js";
 import type { FileEntry } from "./file-entry.js";
-import { signingMaterial } from "./metadata.js";
+import { normalizeFolderPath, signingMaterial } from "./metadata.js";
 import { assertFolder } from "./schema.js";
 import { buildCoordinate } from "./sharing/link.js";
 import type { BlossomTransport, FileEventStore, FilePublishResult, FileSigner, FolderEntry } from "./types.js";
@@ -67,7 +67,18 @@ export async function renameFile(file: FileEntry, name: string, context: Republi
  */
 export async function moveFile(file: FileEntry, parent: string, context: RepublishContext): Promise<Republished> {
   if (file.appShaped) throw new AppShapedFileError("move");
-  return republish(context, "files", file.id, { ...file.raw, parent }, file.createdAt);
+  // The app places files by path. The root is known; a path for any other parent id is not, and keeping the old one
+  // would leave the file in its old folder there.
+  const { folder: _stale, ...raw } = file.raw;
+  return republish(context, "files", file.id, { ...raw, parent, ...(parent === "" ? { folder: "/" } : {}) }, file.createdAt);
+}
+
+/**
+ * Moves a file to a folder PATH ("/work/2026"), which is how the formstr-drive app places every file. Works on files
+ * from either writer; use {@link moveFile} for hosts that use folder ids.
+ */
+export async function moveFileToPath(file: FileEntry, folder: string, context: RepublishContext): Promise<Republished> {
+  return republish(context, "files", file.id, { ...file.raw, id: file.id, folder: normalizeFolderPath(folder) }, file.createdAt);
 }
 
 export async function renameFolder(folder: FolderEntry, name: string, context: RepublishContext): Promise<Republished> {

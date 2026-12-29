@@ -2,12 +2,25 @@ import type { z } from "zod";
 
 import type { ToolResult } from "../result";
 
+/**
+ * Local file access, for hosts that have a filesystem. The agent package is DOM- and Node-free, so the
+ * host supplies this; tools that need it report NO_FILESYSTEM when it is missing.
+ */
+export interface LocalFiles {
+  /** Reads a whole regular file. Throws with a readable message when it can't, or it is too large. */
+  read(path: string): Promise<{ bytes: Uint8Array; name: string }>;
+  /** Creates a file and returns its full path. Must refuse to overwrite an existing one. */
+  create(path: string, bytes: Uint8Array): Promise<string>;
+}
+
 /** Execution context passed to every tool handler. */
 export interface ToolCtx {
   /** When false, the stdio MCP does not register `write` tools. The app sets true. */
   allowWrites: boolean;
   /** When set, only register tools from these modules. Omit for every module. */
   modules?: readonly ToolModule[];
+  /** The host's local files. Omit in hosts without a filesystem (the browser). */
+  files?: LocalFiles;
 }
 
 /** Every module a tool can belong to. Hosts use it to expose a subset of the registry. */

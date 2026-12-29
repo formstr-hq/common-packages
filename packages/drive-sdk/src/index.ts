@@ -68,9 +68,9 @@ export type {
 export { downloadFile, downloadFileStream, fetchFiles, fetchFolders, readFileRange, uploadEncryptedFile, uploadFile } from "./files.js";
 export { findDuplicate, findHashesStillReferenced, isBlobLive, linkDuplicate } from "./dedup.js";
 export type { LinkDuplicateInputs } from "./dedup.js";
-export { deleteFile, moveFile, moveFolder, renameFile, renameFolder } from "./file-ops.js";
+export { deleteFile, moveFile, moveFileToPath, moveFolder, renameFile, renameFolder } from "./file-ops.js";
 export type { BlobDeletion, DeleteFileContext, DeleteFileOptions, DeleteFileResult, RepublishContext, Republished } from "./file-ops.js";
-export { createFileMetadata, createFolderMetadata, decryptFileEntry, decryptFileMetadata, decryptFolderMetadata, keyringConversationKeys, randomDTag } from "./metadata.js";
+export { createFileMetadata, createFolderMetadata, decryptFileEntry, decryptFileMetadata, decryptFolderMetadata, keyringConversationKeys, normalizeFolderPath, randomDTag } from "./metadata.js";
 export { assertEncryptionKeyMetadata, assertFile, assertFolder, encryptionKeyMetadataSchema, fileSchema, folderSchema, isEncryptionKeyMetadata, isFile, isFolder } from "./schema.js";
 export type { EncryptionKeyMetadata, File, Folder } from "./schema.js";
 export type {

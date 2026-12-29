@@ -104,7 +104,7 @@ const handle = fetchFiles({ store, keyring, onFiles: render, onEose });   // Fil
 handle.stop();
 
 const uploaded = await uploadFile(file, {
-  name: file.name, type: file.type || "application/octet-stream", parent: "folder-id",
+  name: file.name, type: file.type || "application/octet-stream", parent: "", folder: "/work", // the app lists by `folder`
   servers: ["https://blossom.example", "https://backup.example"],
 }, { store, keyring, signer, transport, onProgress });
 
@@ -141,11 +141,12 @@ fetches only the covering segments and throws `RangeNotSatisfiedError` if the se
 ## Rename, move, delete, dedup
 
 ```ts
-import { renameFile, moveFile, deleteFile, findDuplicate, isBlobLive, linkDuplicate,
+import { renameFile, moveFile, moveFileToPath, deleteFile, findDuplicate, isBlobLive, linkDuplicate,
          findHashesStillReferenced, renameFolder, moveFolder } from "@formstr/drive-sdk";
 
 await renameFile(entry, "new name", { store, keyring });   // same d, newer created_at, active key
 await moveFile(entry, folderId, { store, keyring });        // refuses app-shaped files (no parent id to give)
+await moveFileToPath(entry, "/work", { store, keyring });   // by folder path, as the app places files; any file
 
 const dup = findDuplicate(entries, unencryptedFileHash);
 if (dup && await isBlobLive(dup, transport)) await linkDuplicate(dup, { name, parent }, { store, keyring });

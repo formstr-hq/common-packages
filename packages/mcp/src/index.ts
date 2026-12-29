@@ -5,6 +5,7 @@ import { createTerminalIo, printQr } from "./auth/terminal";
 import { bootstrap } from "./bootstrap";
 import { parseCli, helpText, formatFatal, type Command } from "./cli";
 import { resolveConfig } from "./config";
+import { localFiles } from "./localFiles";
 import { startStdio } from "./server";
 import {
   PACKAGE_NAME,
@@ -40,8 +41,15 @@ async function runServer(cli: ReturnType<typeof parseCli>): Promise<void> {
   );
   await startStdio({
     allowWrites: cfg.allowWrites,
+    files: localFiles,
     ...(cfg.modules ? { modules: cfg.modules } : {}),
   });
+  // The host closing stdin is how a stdio server is told to stop. The SDK's transport ignores it, and the open
+  // relay connections would keep this process alive after its agent is gone, one more for every session.
+  const stop = () => process.exit(0);
+  process.stdin.once("end", stop);
+  process.stdin.once("close", stop);
+  if (process.stdin.readableEnded || process.stdin.destroyed) stop();
   console.error("formstr-mcp: server running on stdio");
 }
 

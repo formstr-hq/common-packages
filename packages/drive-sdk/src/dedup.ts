@@ -46,6 +46,8 @@ export async function isBlobLive(file: FileEntry, transport: BlossomTransport, s
 export interface LinkDuplicateInputs {
   name: string;
   parent: string;
+  /** Folder path for the formstr-drive app, e.g. "/work". Default: "/" when `parent` is empty, else unset. */
+  folder?: string;
   type?: string;
   d?: string;
   createdAt?: number;
@@ -71,6 +73,7 @@ export async function linkDuplicate(
     name: inputs.name,
     type: inputs.type ?? duplicate.type,
     parent: inputs.parent,
+    ...(inputs.folder !== undefined ? { folder: inputs.folder } : {}),
     servers: duplicate.servers,
     keyring: context.keyring,
     size: duplicate.size,

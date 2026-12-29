@@ -17,6 +17,11 @@ export const SERVER_INSTRUCTIONS =
   "failure honestly. Read/list before updating or deleting, and do not pass confirm:true for a " +
   "gated action without the person's agreement.";
 
+/** Added only when the Drive tools are registered, so a Pages-only agent isn't told about tools it lacks. */
+export const DRIVE_INSTRUCTIONS =
+  " Use Drive to store or fetch files: upload_file encrypts a file from this computer and puts it in " +
+  "the person's Formstr Drive (Blossom), download_file saves one back, browse_files lists them.";
+
 /**
  * Map a neutral `ToolResult` to the SDK's `CallToolResult`. The error code is folded
  * back into the text (`"message (CODE)"`) to preserve the exact body external MCP
@@ -32,11 +37,12 @@ function adapt(r: ToolResult): CallToolResult {
 }
 
 export function buildServer(ctx: ToolCtx): McpServer {
+  const allowedModules = ctx.modules ? new Set(ctx.modules) : null;
+  const hasDrive = !allowedModules || allowedModules.has("drive");
   const server = new McpServer(
     { name: "formstr", version: readInstalledVersion() },
-    { instructions: SERVER_INSTRUCTIONS },
+    { instructions: SERVER_INSTRUCTIONS + (hasDrive ? DRIVE_INSTRUCTIONS : "") },
   );
-  const allowedModules = ctx.modules ? new Set(ctx.modules) : null;
   for (const t of toolRegistry) {
     if (allowedModules && !allowedModules.has(t.module)) continue;
     if (t.write && !ctx.allowWrites) continue;

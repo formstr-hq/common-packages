@@ -119,15 +119,20 @@ jobs:
           private-key: ${{ secrets.NGIT_MIRROR_APP_PRIVATE_KEY }}
           repositories: ${{ matrix.repo_name }}
 
-      # Force-updates branches/tags and prunes refs deleted on ngit. The App
-      # token (not GITHUB_TOKEN) is what makes the mirrored push trigger the
-      # Phase 01 build workflows.
+      # Force-updates branches and prunes branches deleted on ngit. Tags are
+      # pushed without pruning: GitHub release tags are created only on GitHub
+      # (by the deployer or pre-release workflows), not on ngit, and deleting
+      # one turns its GitHub release into an untagged draft. The App token (not
+      # GITHUB_TOKEN) is what makes the mirrored push trigger the Phase 01
+      # build workflows.
       - name: Push mirror
         env:
           TOKEN: ${{ steps.app.outputs.token }}
           GITHUB_REPO: ${{ matrix.github }}
         run: |
           set -euo pipefail
-          git -C /tmp/ngit-mirror push --prune \
-            "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPO}.git" \
-            '+refs/remotes/origin/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 
+          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPO}.git"
+          git -C /tmp/ngit-mirror push --prune "$remote" \
+            '+refs/remotes/origin/*:refs/heads/*'
+          git -C /tmp/ngit-mirror push "$remote" \
+            '+refs/tags/*:refs/tags/*'

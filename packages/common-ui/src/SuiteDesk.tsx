@@ -186,29 +186,35 @@ export const SuiteDesk = forwardRef<SuiteDeskHandle, SuiteDeskProps>(function Su
       '--fs-app-ink-dark': app.ink.dark,
     }) as CSSProperties;
 
-  const appTile = (app: FormstrApp, sub = false) => (
-    <a
-      key={app.id}
-      className={sub ? 'fs-desk__subitem' : 'fs-desk__tile'}
-      style={inkStyle(app)}
-      href={app.url}
-      data-current={app.id === currentId ? 'true' : undefined}
-      aria-current={app.id === currentId ? 'page' : undefined}
-      onClick={(event) => onNavigate?.(app, event)}
-    >
-      <span className="fs-desk__icon" data-mark={app.id} aria-hidden="true">
-        {APP_MARKS[app.id]}
-      </span>
-      {sub ? (
-        <span className="fs-desk__subtext">
-          <span className="fs-desk__label">{app.label}</span>
-          {app.tag && <span className="fs-desk__subtag">{app.tag}</span>}
+  // Other apps open in a new tab so the user keeps the app they are in.
+  const appTile = (app: FormstrApp, sub = false) => {
+    const isCurrent = app.id === currentId;
+    return (
+      <a
+        key={app.id}
+        className={sub ? 'fs-desk__subitem' : 'fs-desk__tile'}
+        style={inkStyle(app)}
+        href={app.url}
+        target={isCurrent ? undefined : '_blank'}
+        rel={isCurrent ? undefined : 'noopener noreferrer'}
+        data-current={isCurrent ? 'true' : undefined}
+        aria-current={isCurrent ? 'page' : undefined}
+        onClick={(event) => onNavigate?.(app, event)}
+      >
+        <span className="fs-desk__icon" data-mark={app.id} aria-hidden="true">
+          {APP_MARKS[app.id]}
         </span>
-      ) : (
-        <span className="fs-desk__label">{app.label}</span>
-      )}
-    </a>
-  );
+        {sub ? (
+          <span className="fs-desk__subtext">
+            <span className="fs-desk__label">{app.label}</span>
+            {app.tag && <span className="fs-desk__subtag">{app.tag}</span>}
+          </span>
+        ) : (
+          <span className="fs-desk__label">{app.label}</span>
+        )}
+      </a>
+    );
+  };
 
   const drawer = (
     <div
